@@ -93,6 +93,8 @@ impl Plugin for ProbePlugin {
 pub enum Piloting {
     Structure,
     Core,
+    /// The building mode, on this station (see `station.rs`).
+    Building(Entity),
 }
 
 /// The structure, and the probe as the server knows it.
@@ -382,7 +384,7 @@ fn spawn_probe(
 }
 
 /// Tab: out into the core, or back into the structure.
-fn switch(
+pub(crate) fn switch(
     keys: Res<ButtonInput<KeyCode>>,
     mut piloting: ResMut<Piloting>,
     mut core_view: ResMut<CoreView>,
@@ -397,6 +399,7 @@ fn switch(
         return;
     };
     match *piloting {
+        Piloting::Building(_) => {}
         Piloting::Structure => {
             *piloting = Piloting::Core;
             core.state = CoreState::Free;
@@ -438,6 +441,7 @@ fn look(
     let zoom = 0.9f32.powf(notches);
 
     match *piloting {
+        Piloting::Building(_) => {}
         Piloting::Structure => {
             let mut roll = 0.0;
             // Physical keys: Q and E on QWERTY are A and E on AZERTY.
@@ -697,7 +701,7 @@ fn collide(
 }
 
 #[allow(clippy::type_complexity)]
-fn follow(
+pub(crate) fn follow(
     piloting: Res<Piloting>,
     view: Res<ProbeView>,
     core_view: Res<CoreView>,
@@ -711,6 +715,8 @@ fn follow(
         return;
     };
     let (target, rotation, distance) = match *piloting {
+        // The building mode has its own view.
+        Piloting::Building(_) => return,
         Piloting::Structure => (probe.translation, view.rotation, view.distance),
         Piloting::Core => (
             core.translation,

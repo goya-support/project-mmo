@@ -8,6 +8,7 @@ use crate::navigation::{Clickable, Destination, Hovered};
 use crate::net::Connection;
 use crate::probe::{Core, Piloting, Probe};
 use crate::sky::MainCamera;
+use crate::station::{ConstructionProgress, Station};
 use crate::system::PlanetBody;
 use crate::{InGame, Screen, Session};
 
@@ -63,6 +64,7 @@ impl Plugin for HudPlugin {
                 fade_in,
                 wake_up_log,
                 readouts,
+                label_new_bodies,
                 planet_labels,
                 show_mode,
                 point_to_structure,
@@ -111,11 +113,7 @@ fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     )
 }
 
-fn spawn_hud(
-    mut commands: Commands,
-    session: Res<Session>,
-    bodies: Query<(Entity, &Clickable, Option<&PlanetBody>)>,
-) {
+fn spawn_hud(mut commands: Commands, session: Res<Session>) {
     let w = &session.welcome;
     commands.insert_resource(WakeUpDone(!w.first_arrival));
 
@@ -190,28 +188,6 @@ fn spawn_hud(
             (Hint, text("", 12.0, FAINT)),
         ],
     ));
-
-    // A label over every body that can be clicked: the viable world's in the color of life.
-    for (entity, body, planet) in &bodies {
-        let color = match planet {
-            Some(planet) if planet.0.kind == PlanetKind::Viable => LIFE,
-            Some(_) => FAINT,
-            None => TEXT,
-        };
-        commands.spawn((
-            InGame,
-            PlanetLabel {
-                body: entity,
-                color,
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                ..default()
-            },
-            text(body.name.clone(), 13.0, color),
-            Visibility::Hidden,
-        ));
-    }
 
     commands.spawn((
         InGame,
@@ -371,6 +347,7 @@ fn planet_labels(
     probe: Query<&Transform, With<Probe>>,
     hovered: Res<Hovered>,
     destination: Res<Destination>,
+    piloting: Res<Piloting>,
     mut labels: Query<(
         &PlanetLabel,
         &mut Node,
@@ -383,6 +360,11 @@ fn planet_labels(
         return;
     };
     for (label, mut node, mut visibility, mut text, mut color) in &mut labels {
+        // Building, the labels of space would only clutter the view.
+        if matches!(*piloting, Piloting::Building(_)) {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         let Ok((body, transform)) = bodies.get(label.body) else {
             continue;
         };
@@ -419,7 +401,8 @@ fn planet_labels(
     }
 }
 
-const STRUCTURE_KEYS: &str = "Right-click a planet or the star: Move to   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
+const BUILD_KEYS: &str = "Left click: place a block   |   right click: take it off   |   right drag: turn   |   ZQSD (WASD), Space/R, Ctrl/F: move   |   wheel zoom   |   Esc or Tab: leave";
+const STRUCTURE_KEYS: &str = "Right-click a body: Move to   |   right-click empty space: build a station core   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
 const CORE_KEYS: &str = "ZQSD (WASD) move where you look   |   Space or R up, Ctrl or F down (as on screen)   |   Shift faster   |   left drag to look   |   wheel zoom   |   Tab back into the structure";
 
 #[allow(clippy::too_many_arguments)]
@@ -432,6 +415,8 @@ fn show_mode(
     core_transforms: Query<&Transform, With<Core>>,
     mut lines: Query<&mut Text, (With<ModeLine>, Without<Hint>)>,
     mut hints: Query<&mut Text, (With<Hint>, Without<ModeLine>)>,
+    construction: Res<ConstructionProgress>,
+    stations: Query<&Station>,
 ) {
     let (Ok(mut line), Ok(mut hint)) = (lines.single_mut(), hints.single_mut()) else {
         return;
@@ -439,6 +424,10 @@ fn show_mode(
     let wanted_line = match *piloting {
         Piloting::Structure => {
             let course = match destination.target.and_then(|t| bodies.get(t).ok()) {
+                _ if construction.0.is_some() => format!(
+                    "building a station core: {:.0}%",
+                    construction.0.unwrap_or(0.0) * 100.0
+                ),
                 Some((body, _)) if destination.arrived => {
                     format!("holding near {}", body.name)
                 }
@@ -464,6 +453,10 @@ fn show_mode(
             };
             format!("CORE  -  {distance:.0} u from the structure")
         }
+        Piloting::Building(station) => {
+            let blocks = stations.get(station).map_or(0, |s| s.cells.len());
+            format!("CONSTRUCTION  -  station core, {blocks} block(s)")
+        }
     };
     if line.0 != wanted_line {
         line.0 = wanted_line;
@@ -471,6 +464,7 @@ fn show_mode(
     let wanted_hint = match *piloting {
         Piloting::Structure => STRUCTURE_KEYS,
         Piloting::Core => CORE_KEYS,
+        Piloting::Building(_) => BUILD_KEYS,
     };
     if hint.0 != wanted_hint {
         hint.0 = wanted_hint.to_string();
@@ -540,5 +534,35 @@ fn point_to_structure(
             *visibility = Visibility::Hidden;
             *label_visibility = Visibility::Hidden;
         }
+    }
+}
+
+/// A label over every body that can be clicked, as soon as it appears: the viable world's in the
+/// color of life, stations in the color of the structure.
+#[allow(clippy::type_complexity)]
+fn label_new_bodies(
+    mut commands: Commands,
+    bodies: Query<(Entity, &Clickable, Option<&PlanetBody>, Has<Station>), Added<Clickable>>,
+) {
+    for (entity, body, planet, station) in &bodies {
+        let color = match planet {
+            Some(planet) if planet.0.kind == PlanetKind::Viable => LIFE,
+            Some(_) => FAINT,
+            None if station => STRUCTURE_COLOR,
+            None => TEXT,
+        };
+        commands.spawn((
+            InGame,
+            PlanetLabel {
+                body: entity,
+                color,
+            },
+            Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            text(body.name.clone(), 13.0, color),
+            Visibility::Hidden,
+        ));
     }
 }

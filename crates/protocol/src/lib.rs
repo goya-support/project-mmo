@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -42,6 +42,33 @@ pub enum ClientMessage {
     ProbeState { position: Vec3, rotation: Quat },
     /// The player saw the arrival sequence through: it is not played again.
     IntroSeen,
+    /// A station core finished building. The client picks the id, unique among its stations.
+    StationBuilt {
+        id: u64,
+        position: Vec3,
+        rotation: Quat,
+    },
+    /// A block added to a station, at a cell of its grid.
+    PlaceBlock { station: u64, cell: Cell },
+    /// A block taken off a station. The core's own cell cannot be.
+    RemoveBlock { station: u64, cell: Cell },
+}
+
+/// A cell of a station's grid, in blocks from the core at `[0, 0, 0]`.
+pub type Cell = [i32; 3];
+
+/// The most blocks a station may have, its core included.
+pub const MAX_STATION_BLOCKS: usize = 4096;
+
+/// A station: a core, fixed in the player's home system, and the blocks built around it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Station {
+    pub id: u64,
+    pub position: Vec3,
+    pub rotation: Quat,
+    /// Every block but the core.
+    #[serde(default)]
+    pub blocks: Vec<Cell>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -72,6 +99,9 @@ pub struct Welcome {
     pub first_arrival: bool,
     /// How many probes this galaxy has woken so far.
     pub probes_in_galaxy: u64,
+    /// The stations the player has built.
+    #[serde(default)]
+    pub stations: Vec<Station>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

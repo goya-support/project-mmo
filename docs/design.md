@@ -35,12 +35,26 @@ sphere: it is a drop pulled backwards, round at the nose and drawn out to a poin
   within 250 units of the structure. An orange arrow on screen always points to the structure,
   with the distance to it. Tab again, and the core flies itself back into place.
 
+## Stations (a gameplay trial)
+
+- **Building a station core.** Right-click empty space and pick **Build a station core here**.
+  The probe stops, and for ten seconds it builds the core ahead of it and off to one side, in a
+  stylized way: three lasers from around its nose flicker over a block that grows out of nothing,
+  sparks where they touch, while three glowing scaffold rings turn around it and close in. Then the
+  finished core is there: a pale block with two rings of light, fixed in the home system and kept
+  by the server. One core is built at a time.
+- **The building mode.** Right-click a station core and pick **Build on this station**. It is the
+  one place with an up, the station's own: a grid of cells lies under the core, the view turns
+  around a focus point without rolling. Blocks go on the faces of the blocks already there,
+  a ghost showing where; a right click takes one off (never the core). Escape or Tab goes back to
+  the structure.
+
 ## No up
 
 Space has no up. Flying the structure, the view turns freely on every axis, rolls included, and
 nothing on screen marks a vertical: the menu's sky rolls, the planet labels sit above the planets
-as the camera sees them. The only up is the structure's own, used when flying the core, which is
-where building will happen.
+as the camera sees them. The structure gives the core's view its reference, and the building
+mode has the station's up, with a grid to show it.
 
 ## The false goal
 

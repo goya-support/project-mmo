@@ -1,12 +1,14 @@
 //! Navigating in space: there is no manual flight. The player right-clicks something in space,
-//! a planet or the star, and picks "Move to": the probe flies itself there and holds its station
-//! near it, following it along its orbit.
+//! a planet, the star or a station, and picks "Move to": the probe flies itself there and holds
+//! its station near it, following it along its orbit. The same menu builds a station core in
+//! empty space, and opens the building mode on a station.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::probe::Piloting;
 use crate::sky::MainCamera;
+use crate::station::{ConstructionProgress, Station, StationOrder, StationRequest};
 use crate::{InGame, Screen};
 
 const TEXT: Color = Color::srgb(0.88, 0.92, 1.0);
@@ -59,6 +61,8 @@ struct ContextMenu;
 enum MenuAction {
     MoveTo(Entity),
     Stop,
+    BuildStationHere,
+    EnterStation(Entity),
 }
 
 fn reset(mut commands: Commands) {
@@ -127,9 +131,10 @@ fn open_menu(
     windows: Query<&Window, With<PrimaryWindow>>,
     hovered: Res<Hovered>,
     destination: Res<Destination>,
-    things: Query<&Clickable>,
+    things: Query<(&Clickable, Has<Station>)>,
     menus: Query<Entity, With<ContextMenu>>,
     piloting: Res<Piloting>,
+    construction: Res<ConstructionProgress>,
 ) {
     if !buttons.just_pressed(MouseButton::Right) || *piloting != Piloting::Structure {
         return;
@@ -141,13 +146,30 @@ fn open_menu(
         return;
     };
     let mut entries = Vec::new();
-    if let Some(target) = hovered.0
-        && let Ok(thing) = things.get(target)
+    match hovered
+        .0
+        .and_then(|t| things.get(t).ok().map(|thing| (t, thing)))
     {
-        entries.push((
-            MenuAction::MoveTo(target),
-            format!("Move to {}", thing.name),
-        ));
+        Some((target, (thing, is_station))) => {
+            entries.push((
+                MenuAction::MoveTo(target),
+                format!("Move to {}", thing.name),
+            ));
+            if is_station {
+                entries.push((
+                    MenuAction::EnterStation(target),
+                    "Build on this station".to_string(),
+                ));
+            }
+        }
+        // Empty space: a station core can be built there, one at a time.
+        None if construction.0.is_none() => {
+            entries.push((
+                MenuAction::BuildStationHere,
+                "Build a station core here".to_string(),
+            ));
+        }
+        None => {}
     }
     if destination.target.is_some() {
         entries.push((MenuAction::Stop, "Stop here".to_string()));
@@ -185,17 +207,24 @@ fn choose(
     mut entries: Query<(&MenuAction, &Interaction, &mut BackgroundColor), Changed<Interaction>>,
     menus: Query<Entity, With<ContextMenu>>,
     mut destination: ResMut<Destination>,
+    mut request: ResMut<StationRequest>,
 ) {
     for (action, interaction, mut background) in &mut entries {
         match interaction {
             Interaction::Pressed => {
-                *destination = match *action {
-                    MenuAction::MoveTo(target) => Destination {
-                        target: Some(target),
-                        arrived: false,
-                    },
-                    MenuAction::Stop => Destination::default(),
-                };
+                match *action {
+                    MenuAction::MoveTo(target) => {
+                        *destination = Destination {
+                            target: Some(target),
+                            arrived: false,
+                        }
+                    }
+                    MenuAction::Stop => *destination = Destination::default(),
+                    MenuAction::BuildStationHere => request.0 = Some(StationOrder::BuildHere),
+                    MenuAction::EnterStation(station) => {
+                        request.0 = Some(StationOrder::Enter(station))
+                    }
+                }
                 for menu in &menus {
                     commands.entity(menu).despawn();
                 }

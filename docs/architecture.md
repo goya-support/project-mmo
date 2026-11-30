@@ -17,6 +17,9 @@ stay readable while they change every week; it will move to a binary encoding on
 1. Client → `Hello { protocol, name }`
 2. Server → `Welcome { player_id, galaxy, home, spawn_position, spawn_rotation, first_arrival, probes_in_galaxy }` or `Rejected { reason }`
 3. Client → `ProbeState { position, rotation }` ten times a second, and `IntroSeen` once the wake-up log is over.
+   `StationBuilt { id, position, rotation }` when a station core is finished (the client picks the
+   id), `PlaceBlock { station, cell }` and `RemoveBlock { station, cell }` while building.
+   `Welcome` carries the player's stations back.
 4. Server → `Transfer { address, galaxy_id, ticket }` is reserved for moving a player to another galaxy (not sent yet, see [galaxies.md](galaxies.md)).
 
 In v0.1 the client is trusted for its own movement, and the server only records positions. The
@@ -27,7 +30,7 @@ server will take authority over movement once there is something worth cheating 
 - `main.rs`: options (`--port`, `--galaxy-id`, `--seed`, `--data`), the listener, one tokio task per
   connection, and a saver task (every 5 s when something changed, and on Ctrl+C).
 - `galaxy.rs`: the galaxy's state, keyed by probe name: home system index, last position and
-  rotation, whether the wake-up log was seen. Saved to `data/<galaxy id>.json` (written to a side
+  rotation, whether the wake-up log was seen, and the stations it built with their blocks. Saved to `data/<galaxy id>.json` (written to a side
   file, then renamed over the old one). Systems are not saved: the seed regenerates them.
 
 ## Client
@@ -47,6 +50,9 @@ server will take authority over movement once there is something worth cheating 
 - `navigation.rs`: what can be clicked in space (`Clickable`), what is under the cursor
   (a ray against each body's sphere, widened for far ones), the right-click menu, and the
   `Destination` it sets.
+- `station.rs`: station cores (the laser construction, the finished core, its blocks) and the
+  building mode (its view, the grid, aiming at a face with a ray against each block's box, placing
+  and removing blocks, all sent to the server).
 - `shapes.rs`: meshes the primitives lack: the drop profile, solids of revolution, tubes along a path.
 - `hud.rs`: the fade from black, the wake-up log of a first arrival, readouts, planet labels.
 

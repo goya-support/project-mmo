@@ -151,6 +151,23 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
                 galaxy.lock().await.moved(&name, position, rotation);
             }
             Ok(ClientMessage::IntroSeen) => galaxy.lock().await.intro_seen(&name),
+            Ok(ClientMessage::StationBuilt {
+                id,
+                position,
+                rotation,
+            }) => {
+                println!("{address}: {name} built station {id}");
+                galaxy
+                    .lock()
+                    .await
+                    .station_built(&name, id, position, rotation);
+            }
+            Ok(ClientMessage::PlaceBlock { station, cell }) => {
+                galaxy.lock().await.place_block(&name, station, cell);
+            }
+            Ok(ClientMessage::RemoveBlock { station, cell }) => {
+                galaxy.lock().await.remove_block(&name, station, cell);
+            }
             Ok(ClientMessage::Hello { .. }) => {}
             Err(error) => println!("{address}: unreadable message: {error}"),
         }

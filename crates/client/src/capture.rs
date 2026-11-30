@@ -8,6 +8,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 
 use crate::navigation::{Clickable, Destination};
 use crate::probe::{Core, CoreState, CoreView, Piloting, Probe};
+use crate::station::{Station, StationOrder, StationRequest};
 use crate::{Screen, Session};
 
 /// Seconds into the session when the picture is taken.
@@ -15,6 +16,14 @@ const AFTER: f64 = 9.0;
 
 #[derive(Resource)]
 pub struct Capture(pub Option<String>);
+
+/// `--scenario lasers`: a station core is being built when the picture is taken.
+/// `--scenario build`: a station with a few blocks, in the building mode.
+#[derive(Resource)]
+pub struct CaptureScenario {
+    pub name: Option<String>,
+    pub step: u32,
+}
 
 /// `--travel`: still to do, or done.
 #[derive(Resource)]
@@ -30,7 +39,7 @@ impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (go_into_core, travel, capture).run_if(in_state(Screen::Playing)),
+            (go_into_core, travel, scenario, capture).run_if(in_state(Screen::Playing)),
         );
     }
 }
@@ -108,4 +117,46 @@ fn travel(
             da.total_cmp(&db)
         })
         .map(|(entity, _)| entity);
+}
+
+fn scenario(
+    time: Res<Time>,
+    session: Res<Session>,
+    mut wanted: ResMut<CaptureScenario>,
+    mut request: ResMut<StationRequest>,
+    stations: Query<Entity, With<Station>>,
+) {
+    let elapsed = time.elapsed_secs_f64() - session.started;
+    let Some(name) = wanted.name.clone() else {
+        return;
+    };
+    match (name.as_str(), wanted.step) {
+        ("lasers", 0) if elapsed > 1.5 => {
+            request.0 = Some(StationOrder::BuildHere);
+            wanted.name = None;
+        }
+        ("build", 0) if elapsed > 1.5 => {
+            let blocks = [
+                [1, 0, 0],
+                [2, 0, 0],
+                [2, 1, 0],
+                [-1, 0, 0],
+                [0, 0, 1],
+                [0, 0, 2],
+                [0, 1, 2],
+                [0, 1, 0],
+            ];
+            request.0 = Some(StationOrder::BuildInstantly(
+                blocks.into_iter().map(IVec3::from_array).collect(),
+            ));
+            wanted.step = 1;
+        }
+        ("build", 1) => {
+            if let Some(station) = stations.iter().next() {
+                request.0 = Some(StationOrder::Enter(station));
+                wanted.name = None;
+            }
+        }
+        _ => {}
+    }
 }

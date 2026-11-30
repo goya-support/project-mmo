@@ -9,6 +9,7 @@ mod net;
 mod probe;
 mod shapes;
 mod sky;
+mod station;
 mod system;
 
 use bevy::prelude::*;
@@ -47,6 +48,7 @@ fn main() {
     let mut capture = None;
     let mut in_core = false;
     let mut travel = false;
+    let mut scenario = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--server"
@@ -59,6 +61,11 @@ fn main() {
         {
             capture = Some(value);
         }
+        if arg == "--scenario"
+            && let Some(value) = args.next()
+        {
+            scenario = Some(value);
+        }
         if arg == "--travel" {
             travel = true;
         }
@@ -70,12 +77,20 @@ fn main() {
         }
     }
 
+    let mut window = Window {
+        title: format!("Project MMO v{}", env!("CARGO_PKG_VERSION")),
+        ..default()
+    };
+    // A capture runs out of sight: off every screen and without taking the focus, so it never
+    // pops up over what the player is doing. Not minimized: a minimized window draws nothing.
+    if capture.is_some() {
+        window.focused = false;
+        window.position = bevy::window::WindowPosition::At(IVec2::new(-20_000, -20_000));
+    }
+
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("Project MMO v{}", env!("CARGO_PKG_VERSION")),
-                ..default()
-            }),
+            primary_window: Some(window),
             ..default()
         }))
         .insert_resource(ClearColor(Color::BLACK))
@@ -84,6 +99,10 @@ fn main() {
         .insert_resource(capture::Capture(capture))
         .insert_resource(capture::CaptureInCore(in_core))
         .insert_resource(capture::CaptureTravel(travel))
+        .insert_resource(capture::CaptureScenario {
+            name: scenario,
+            step: 0,
+        })
         .add_plugins(capture::CapturePlugin)
         .init_state::<Screen>()
         .add_plugins((
@@ -93,6 +112,7 @@ fn main() {
             probe::ProbePlugin,
             hud::HudPlugin,
             navigation::NavigationPlugin,
+            station::StationPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

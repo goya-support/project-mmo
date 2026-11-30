@@ -22,6 +22,9 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
 - 2026-11-30: No manual flight in space: the player right-clicks something clickable (a body in
   space) and picks "Move to". Manual movement is only for the detached core, locally around the
   structure, and an arrow must always show where the structure is.
+- 2026-11-30: Gameplay trial: the player can build a "station core", which takes a while, with
+  stylized lasers. Interacting with it opens the station's building mode.
+- 2026-11-30: Tests run discreetly: a capture's window opens off-screen and without the focus.
 - 2026-11-25: The player must never be able to tell where up is, except in the building mode to come.
   Core mode takes the structure's up as its reference.
 - 2026-11-25: Whatever can sensibly be written in Rust is written in Rust.
@@ -39,5 +42,7 @@ view with roll and no fixed up. v0.1.2: the probe shaped as a drop pulled backwa
 right-click "Move to" with an autopilot, no manual flight of the structure; the core moved by
 hand around the structure, with an arrow on screen pointing to it. v0.1.4: the core moves along
 the view (up and down as on screen); the structure is a hull of three petals, no longer a cage.
+v0.1.5: station cores built with lasers, and a building mode on them (blocks placed and taken
+off, kept by the server).
 
 Next: not decided yet. Blocks, mining and the payload are all open.

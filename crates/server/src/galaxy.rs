@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use mmo_protocol::procgen::{arrival_position, galaxy_info, home_system};
-use mmo_protocol::{GalaxyInfo, Quat, Vec3, Welcome};
+use mmo_protocol::{Cell, GalaxyInfo, MAX_STATION_BLOCKS, Quat, Station, Vec3, Welcome};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -15,6 +15,8 @@ pub struct ProbeRecord {
     pub position: Vec3,
     pub rotation: Quat,
     pub intro_seen: bool,
+    #[serde(default)]
+    pub stations: Vec<Station>,
 }
 
 /// What is written to disk. The systems themselves are not: the seed gives them back.
@@ -76,6 +78,7 @@ impl Galaxy {
                 position: arrival_position(&home),
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 intro_seen: false,
+                stations: Vec::new(),
             };
             self.probes.insert(name.to_string(), record);
             self.dirty = true;
@@ -89,6 +92,7 @@ impl Galaxy {
             spawn_rotation: record.rotation,
             first_arrival: !record.intro_seen,
             probes_in_galaxy: self.probes.len() as u64,
+            stations: record.stations.clone(),
         }
     }
 
@@ -99,6 +103,53 @@ impl Galaxy {
             record.rotation = rotation;
             self.dirty = true;
         }
+    }
+
+    /// A station core built by `name`. A second report of the same id is ignored.
+    pub fn station_built(&mut self, name: &str, id: u64, position: Vec3, rotation: Quat) {
+        let finite = position.iter().chain(&rotation).all(|v| v.is_finite());
+        if let (Some(record), true) = (self.probes.get_mut(name), finite)
+            && !record.stations.iter().any(|s| s.id == id)
+        {
+            record.stations.push(Station {
+                id,
+                position,
+                rotation,
+                blocks: Vec::new(),
+            });
+            self.dirty = true;
+        }
+    }
+
+    /// A block placed on one of `name`'s stations: not on the core, not twice, not past the
+    /// limit.
+    pub fn place_block(&mut self, name: &str, station: u64, cell: Cell) {
+        if let Some(station) = self.station_mut(name, station)
+            && cell != [0, 0, 0]
+            && !station.blocks.contains(&cell)
+            && station.blocks.len() + 1 < MAX_STATION_BLOCKS
+        {
+            station.blocks.push(cell);
+            self.dirty = true;
+        }
+    }
+
+    pub fn remove_block(&mut self, name: &str, station: u64, cell: Cell) {
+        if let Some(station) = self.station_mut(name, station) {
+            let before = station.blocks.len();
+            station.blocks.retain(|c| *c != cell);
+            if station.blocks.len() != before {
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn station_mut(&mut self, name: &str, id: u64) -> Option<&mut Station> {
+        self.probes
+            .get_mut(name)?
+            .stations
+            .iter_mut()
+            .find(|s| s.id == id)
     }
 
     pub fn intro_seen(&mut self, name: &str) {
@@ -149,6 +200,33 @@ mod tests {
         assert_eq!(a2.home.index, a.home.index);
         assert_eq!(a2.spawn_position, [1.0, 2.0, 3.0]);
         assert!(!a2.first_arrival);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod station_tests {
+    use super::*;
+
+    #[test]
+    fn stations_and_blocks_are_kept() {
+        let dir = std::env::temp_dir().join(format!("mmo-station-test-{}", std::process::id()));
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 3).unwrap();
+        galaxy.arrive("Builder");
+        galaxy.station_built("Builder", 7, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        galaxy.station_built("Builder", 7, [99.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        galaxy.place_block("Builder", 7, [1, 0, 0]);
+        galaxy.place_block("Builder", 7, [1, 0, 0]);
+        galaxy.place_block("Builder", 7, [0, 0, 0]);
+        galaxy.place_block("Builder", 7, [0, 1, 0]);
+        galaxy.remove_block("Builder", 7, [0, 1, 0]);
+        galaxy.save().unwrap();
+
+        let mut again = Galaxy::load_or_create(&dir, "test", 3).unwrap();
+        let welcome = again.arrive("Builder");
+        assert_eq!(welcome.stations.len(), 1);
+        assert_eq!(welcome.stations[0].position, [10.0, 0.0, 0.0]);
+        assert_eq!(welcome.stations[0].blocks, vec![[1, 0, 0]]);
         std::fs::remove_dir_all(dir).ok();
     }
 }

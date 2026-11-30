@@ -36,6 +36,27 @@ Flying the structure (there is no manual flight):
 | Escape | close the menu |
 | Tab | detach the core |
 
+Right-click menu, flying the structure:
+
+| On | Entries |
+|---|---|
+| a planet or the star | Move to |
+| a station core | Move to, Build on this station |
+| empty space | Build a station core here (ten seconds of construction) |
+| anything, while travelling | Stop here |
+
+Building mode (on a station):
+
+| Input | Action |
+|---|---|
+| Left click | place a block on the face pointed at (the ghost shows where) |
+| Right click | take the pointed block off (not the core) |
+| Right drag | turn the view |
+| Z, S, Q, D (W, S, A, D) | move the focus across the station's floor |
+| Space or R / Ctrl, C or F | move the focus up / down the station's up |
+| Wheel | camera distance |
+| Escape or Tab | leave the building mode |
+
 Flying the core (around the structure; an orange arrow on screen always points to the structure):
 
 | Input | Action |
@@ -64,5 +85,9 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
   quits. That is how a change can be checked by eye without anyone at the controls.
 - `--in-core` with `--capture`: the core is detached two seconds in, and the picture is the core's
   view.
+- `--scenario lasers` with `--capture`: a station core is being built when the picture is taken.
+- `--scenario build` with `--capture`: a station with a few blocks, seen in the building mode.
+- A capture opens its window off every screen and without the focus, so it never shows up over
+  what you are doing.
 - `--travel` with `--capture`: the probe is sent to the nearest body two seconds in, as "Move to"
   would.
