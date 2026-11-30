@@ -1,0 +1,228 @@
+//! Navigating in space: there is no manual flight. The player right-clicks something in space,
+//! a planet or the star, and picks "Move to": the probe flies itself there and holds its station
+//! near it, following it along its orbit.
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::probe::Piloting;
+use crate::sky::MainCamera;
+use crate::{InGame, Screen};
+
+const TEXT: Color = Color::srgb(0.88, 0.92, 1.0);
+const ACCENT: Color = Color::srgb(0.35, 0.85, 1.0);
+
+pub struct NavigationPlugin;
+
+impl Plugin for NavigationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(Screen::Playing), reset)
+            .add_systems(
+                Update,
+                (hover, open_menu, choose, close_menu)
+                    .chain()
+                    .run_if(in_state(Screen::Playing)),
+            );
+    }
+}
+
+/// Something in space the player can click: what it is called, and how big it is.
+#[derive(Component)]
+pub struct Clickable {
+    pub name: String,
+    pub radius: f32,
+}
+
+/// What is under the cursor.
+#[derive(Resource, Default)]
+pub struct Hovered(pub Option<Entity>);
+
+/// Where the probe is flying itself.
+#[derive(Resource, Default)]
+pub struct Destination {
+    pub target: Option<Entity>,
+    /// Arrived, and holding station near it.
+    pub arrived: bool,
+}
+
+impl Destination {
+    /// How far from a body of this radius the probe stops.
+    pub fn standoff(radius: f32) -> f32 {
+        radius * 2.5 + 30.0
+    }
+}
+
+#[derive(Component)]
+struct ContextMenu;
+
+#[derive(Component, Clone, Copy)]
+enum MenuAction {
+    MoveTo(Entity),
+    Stop,
+}
+
+fn reset(mut commands: Commands) {
+    commands.insert_resource(Hovered::default());
+    commands.insert_resource(Destination::default());
+}
+
+/// The nearest clickable thing under the cursor. Small and far things are given a little room,
+/// so a planet a few pixels wide can still be clicked.
+fn hover(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    things: Query<(Entity, &Clickable, &GlobalTransform)>,
+    piloting: Res<Piloting>,
+    mut hovered: ResMut<Hovered>,
+) {
+    let found = (|| {
+        if *piloting != Piloting::Structure {
+            return None;
+        }
+        let cursor = windows.single().ok()?.cursor_position()?;
+        let (camera, camera_transform) = camera.single().ok()?;
+        let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
+        things
+            .iter()
+            .filter_map(|(entity, thing, transform)| {
+                let center = transform.translation();
+                let along = (center - ray.origin).dot(*ray.direction);
+                if along <= 0.0 {
+                    return None;
+                }
+                let miss = (ray.origin + *ray.direction * along).distance(center);
+                let reach = thing.radius.max(along * 0.015);
+                (miss <= reach).then_some((entity, along))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(entity, _)| entity)
+    })();
+    if hovered.0 != found {
+        hovered.0 = found;
+    }
+}
+
+fn entry(action: MenuAction, label: String) -> impl Bundle {
+    (
+        action,
+        Button,
+        Node {
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        children![(
+            Text::new(label),
+            TextFont::from_font_size(15.0),
+            TextColor(TEXT)
+        )],
+    )
+}
+
+/// Right click: a small menu at the cursor, with what can be done with what is under it.
+#[allow(clippy::too_many_arguments)]
+fn open_menu(
+    mut commands: Commands,
+    buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    hovered: Res<Hovered>,
+    destination: Res<Destination>,
+    things: Query<&Clickable>,
+    menus: Query<Entity, With<ContextMenu>>,
+    piloting: Res<Piloting>,
+) {
+    if !buttons.just_pressed(MouseButton::Right) || *piloting != Piloting::Structure {
+        return;
+    }
+    for menu in &menus {
+        commands.entity(menu).despawn();
+    }
+    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+        return;
+    };
+    let mut entries = Vec::new();
+    if let Some(target) = hovered.0
+        && let Ok(thing) = things.get(target)
+    {
+        entries.push((
+            MenuAction::MoveTo(target),
+            format!("Move to {}", thing.name),
+        ));
+    }
+    if destination.target.is_some() {
+        entries.push((MenuAction::Stop, "Stop here".to_string()));
+    }
+    if entries.is_empty() {
+        return;
+    }
+    commands
+        .spawn((
+            InGame,
+            ContextMenu,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(cursor.x + 6.0),
+                top: Val::Px(cursor.y + 6.0),
+                flex_direction: FlexDirection::Column,
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(5.0)),
+                padding: UiRect::all(Val::Px(3.0)),
+                ..default()
+            },
+            BorderColor::all(ACCENT.with_alpha(0.6)),
+            BackgroundColor(Color::srgba(0.03, 0.06, 0.12, 0.92)),
+            GlobalZIndex(5),
+        ))
+        .with_children(|menu| {
+            for (action, label) in entries {
+                menu.spawn(entry(action, label));
+            }
+        });
+}
+
+fn choose(
+    mut commands: Commands,
+    mut entries: Query<(&MenuAction, &Interaction, &mut BackgroundColor), Changed<Interaction>>,
+    menus: Query<Entity, With<ContextMenu>>,
+    mut destination: ResMut<Destination>,
+) {
+    for (action, interaction, mut background) in &mut entries {
+        match interaction {
+            Interaction::Pressed => {
+                *destination = match *action {
+                    MenuAction::MoveTo(target) => Destination {
+                        target: Some(target),
+                        arrived: false,
+                    },
+                    MenuAction::Stop => Destination::default(),
+                };
+                for menu in &menus {
+                    commands.entity(menu).despawn();
+                }
+                return;
+            }
+            Interaction::Hovered => background.0 = ACCENT.with_alpha(0.25),
+            Interaction::None => background.0 = Color::NONE,
+        }
+    }
+}
+
+/// A left click anywhere else, Escape, or leaving the structure closes the menu.
+fn close_menu(
+    mut commands: Commands,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    piloting: Res<Piloting>,
+    entries: Query<&Interaction, With<MenuAction>>,
+    menus: Query<Entity, With<ContextMenu>>,
+) {
+    let over_menu = entries.iter().any(|i| *i != Interaction::None);
+    let close = (buttons.just_pressed(MouseButton::Left) && !over_menu)
+        || keys.just_pressed(KeyCode::Escape)
+        || *piloting != Piloting::Structure;
+    if close {
+        for menu in &menus {
+            commands.entity(menu).despawn();
+        }
+    }
+}

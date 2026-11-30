@@ -4,6 +4,7 @@
 mod capture;
 mod hud;
 mod menu;
+mod navigation;
 mod net;
 mod probe;
 mod shapes;
@@ -45,6 +46,7 @@ fn main() {
     let mut auto_connect = false;
     let mut capture = None;
     let mut in_core = false;
+    let mut travel = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--server"
@@ -56,6 +58,9 @@ fn main() {
             && let Some(value) = args.next()
         {
             capture = Some(value);
+        }
+        if arg == "--travel" {
+            travel = true;
         }
         if arg == "--in-core" {
             in_core = true;
@@ -78,6 +83,7 @@ fn main() {
         .insert_resource(menu::AutoConnect(auto_connect || capture.is_some()))
         .insert_resource(capture::Capture(capture))
         .insert_resource(capture::CaptureInCore(in_core))
+        .insert_resource(capture::CaptureTravel(travel))
         .add_plugins(capture::CapturePlugin)
         .init_state::<Screen>()
         .add_plugins((
@@ -86,6 +92,7 @@ fn main() {
             system::SystemPlugin,
             probe::ProbePlugin,
             hud::HudPlugin,
+            navigation::NavigationPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

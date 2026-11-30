@@ -20,13 +20,17 @@ sphere: it is a drop pulled backwards, round at the nose and drawn out to a poin
 
 ## Two ways to fly
 
-- **Structure** (the default): the whole probe, with inertia. The view turns freely on every axis
-  and rolls; the probe turns its nose where it is pushed.
-- **Core** (Tab): the core detaches and the player flies it alone, with a simpler navigation, the
-  one building will use. There is no inertia (it stops when nothing is pressed), the view turns
-  and tilts without rolling, and the structure gives the reference: forward and sideways in the
-  plane of its axes, Space and Ctrl along its up. The core stays within 250 units of the structure,
-  which drifts to a stop meanwhile. Tab again, and the core flies itself back into place.
+- **Structure** (the default): navigation in space, with no manual flight. The player
+  right-clicks something in space (a planet, the star) and picks **Move to**: the probe flies
+  itself there, as fast as it can still stop in time, and holds station near it, following it
+  along its orbit. **Stop here** brings it to a halt. The view turns freely on every axis and
+  rolls; the probe turns its nose where it pushes.
+- **Core** (Tab): the core detaches and the player moves it by hand, locally, around the
+  structure, with a simpler navigation, the one building will use. There is no inertia (it stops
+  when nothing is pressed), the view turns and tilts without rolling, and the structure gives the
+  reference: forward and sideways in the plane of its axes, Space and Ctrl along its up. It stays
+  within 250 units of the structure. An orange arrow on screen always points to the structure,
+  with the distance to it. Tab again, and the core flies itself back into place.
 
 ## No up
 

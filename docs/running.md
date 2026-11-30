@@ -25,14 +25,27 @@ The galaxy is saved in `data/<galaxy id>.json`. Delete that file to start the ga
 
 | Input | Action |
 |---|---|
-| Z, S, Q, D on AZERTY (W, S, A, D on QWERTY), or arrows | thrust forward, back, left, right (relative to the view) |
+Flying the structure (there is no manual flight):
+
+| Input | Action |
+|---|---|
+| Right click on a planet or the star | menu: **Move to** it (the probe flies itself there and holds station), or **Stop here** |
+| Left drag | turn the view, on its own axes: there is no fixed up |
 | A / E on AZERTY (Q / E on QWERTY) | roll the view |
-| Space / Ctrl or C | rise / sink, relative to the view |
-| Shift | long-range drive (6× thrust and top speed) |
-| X | brake |
-| Mouse drag (either button) | turn the view, on its own axes: there is no fixed up |
 | Wheel | camera distance |
-| Tab | detach the core and fly it (simpler navigation, no roll, no inertia); Tab again to send it back |
+| Escape | close the menu |
+| Tab | detach the core |
+
+Flying the core (around the structure; an orange arrow on screen always points to the structure):
+
+| Input | Action |
+|---|---|
+| Z, S, Q, D on AZERTY (W, S, A, D on QWERTY), or arrows | forward, back, left, right, in the plane of the structure's axes |
+| Space / Ctrl or C | up / down along the structure's up |
+| Shift | three times faster |
+| Left drag | turn and tilt the view (no roll) |
+| Wheel | camera distance |
+| Tab | send the core back into the structure |
 
 ## Tests and checks
 
@@ -51,3 +64,5 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
   quits. That is how a change can be checked by eye without anyone at the controls.
 - `--in-core` with `--capture`: the core is detached two seconds in, and the picture is the core's
   view.
+- `--travel` with `--capture`: the probe is sent to the nearest body two seconds in, as "Move to"
+  would.

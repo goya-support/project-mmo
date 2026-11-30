@@ -40,10 +40,13 @@ server will take authority over movement once there is something worth cheating 
 - `sky.rs`: the camera (HDR, bloom, no tone mapping) and the star field that follows it.
 - `system.rs`: the star, the planets on their orbits, and the star's light (a directional light aimed
   from the star at the probe).
-- `probe.rs`: the probe (structure with thrusters, core, payload), the two ways to fly it
-  (`Piloting::Structure` with a free view and no fixed up, `Piloting::Core` with the core detached
-  and the structure as reference), collisions, and the position reports. The core is its own
-  entity, carried by the structure while docked.
+- `probe.rs`: the probe (structure with thrusters, core, payload), its autopilot toward the
+  `Destination`, the views (`Piloting::Structure`: free, no fixed up; `Piloting::Core`: the core
+  detached and moved by hand, the structure as reference), collisions, and the position reports.
+  The core is its own entity, carried by the structure while docked.
+- `navigation.rs`: what can be clicked in space (`Clickable`), what is under the cursor
+  (a ray against each body's sphere, widened for far ones), the right-click menu, and the
+  `Destination` it sets.
 - `shapes.rs`: meshes the primitives lack: the drop profile, solids of revolution, tubes along a path.
 - `hud.rs`: the fade from black, the wake-up log of a first arrival, readouts, planet labels.
 

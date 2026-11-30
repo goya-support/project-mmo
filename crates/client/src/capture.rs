@@ -1,10 +1,12 @@
 //! `--capture <file.png>`: connects, waits a moment in the game, saves a screenshot and quits.
 //! For checking what the game looks like without anyone at the keyboard. With `--in-core`, the
-//! core is out of the structure by then, and the view is the core's.
+//! core is out of the structure by then, and the view is the core's. With `--travel`, the probe
+//! was sent to the nearest planet two seconds in.
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
+use crate::navigation::{Clickable, Destination};
 use crate::probe::{Core, CoreState, CoreView, Piloting, Probe};
 use crate::{Screen, Session};
 
@@ -13,6 +15,10 @@ const AFTER: f64 = 9.0;
 
 #[derive(Resource)]
 pub struct Capture(pub Option<String>);
+
+/// `--travel`: still to do, or done.
+#[derive(Resource)]
+pub struct CaptureTravel(pub bool);
 
 /// `--in-core`: still to do, or done.
 #[derive(Resource)]
@@ -24,7 +30,7 @@ impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (go_into_core, capture).run_if(in_state(Screen::Playing)),
+            (go_into_core, travel, capture).run_if(in_state(Screen::Playing)),
         );
     }
 }
@@ -75,4 +81,31 @@ fn go_into_core(
     view.yaw = 2.2;
     view.pitch = -0.25;
     view.distance = 6.0;
+}
+
+/// Two seconds in, "Move to" the nearest planet, as a right click would.
+#[allow(clippy::type_complexity)]
+fn travel(
+    time: Res<Time>,
+    session: Res<Session>,
+    mut wanted: ResMut<CaptureTravel>,
+    mut destination: ResMut<Destination>,
+    probe: Query<&Transform, With<Probe>>,
+    bodies: Query<(Entity, &Transform), (With<Clickable>, Without<Probe>)>,
+) {
+    if !wanted.0 || time.elapsed_secs_f64() - session.started < 2.0 {
+        return;
+    }
+    let Ok(probe) = probe.single() else {
+        return;
+    };
+    wanted.0 = false;
+    destination.target = bodies
+        .iter()
+        .min_by(|a, b| {
+            let da = a.1.translation.distance(probe.translation);
+            let db = b.1.translation.distance(probe.translation);
+            da.total_cmp(&db)
+        })
+        .map(|(entity, _)| entity);
 }

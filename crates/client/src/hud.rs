@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use mmo_protocol::{ClientMessage, PlanetKind};
 
+use crate::navigation::{Clickable, Destination, Hovered};
 use crate::net::Connection;
 use crate::probe::{Core, Piloting, Probe};
 use crate::sky::MainCamera;
@@ -13,6 +14,8 @@ use crate::{InGame, Screen, Session};
 const TEXT: Color = Color::srgb(0.85, 0.92, 1.0);
 const FAINT: Color = Color::srgb(0.5, 0.6, 0.75);
 const ACCENT: Color = Color::srgb(0.35, 0.85, 1.0);
+/// The arrow to the structure.
+const STRUCTURE_COLOR: Color = Color::srgb(1.0, 0.72, 0.3);
 const LIFE: Color = Color::srgb(0.5, 1.0, 0.6);
 
 /// The wake-up log of a first arrival: each line, when it appears and for how long.
@@ -56,7 +59,14 @@ impl Plugin for HudPlugin {
         )
         .add_systems(
             Update,
-            (fade_in, wake_up_log, readouts, planet_labels, show_mode)
+            (
+                fade_in,
+                wake_up_log,
+                readouts,
+                planet_labels,
+                show_mode,
+                point_to_structure,
+            )
                 .run_if(in_state(Screen::Playing)),
         );
     }
@@ -77,8 +87,17 @@ struct Speed;
 struct ModeLine;
 #[derive(Component)]
 struct Hint;
+/// While the core is out: an arrow on a circle around the middle of the screen, always pointing
+/// to the structure, and how far it is.
 #[derive(Component)]
-struct PlanetLabel(Entity);
+struct StructurePointer;
+#[derive(Component)]
+struct StructurePointerLabel;
+#[derive(Component)]
+struct PlanetLabel {
+    body: Entity,
+    color: Color,
+}
 
 /// Whether the server was told the wake-up log was seen.
 #[derive(Resource)]
@@ -92,7 +111,11 @@ fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     )
 }
 
-fn spawn_hud(mut commands: Commands, session: Res<Session>, planets: Query<(Entity, &PlanetBody)>) {
+fn spawn_hud(
+    mut commands: Commands,
+    session: Res<Session>,
+    bodies: Query<(Entity, &Clickable, Option<&PlanetBody>)>,
+) {
     let w = &session.welcome;
     commands.insert_resource(WakeUpDone(!w.first_arrival));
 
@@ -168,26 +191,53 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>, planets: Query<(Enti
         ],
     ));
 
-    for (entity, planet) in &planets {
+    // A label over every body that can be clicked: the viable world's in the color of life.
+    for (entity, body, planet) in &bodies {
+        let color = match planet {
+            Some(planet) if planet.0.kind == PlanetKind::Viable => LIFE,
+            Some(_) => FAINT,
+            None => TEXT,
+        };
         commands.spawn((
             InGame,
-            PlanetLabel(entity),
+            PlanetLabel {
+                body: entity,
+                color,
+            },
             Node {
                 position_type: PositionType::Absolute,
                 ..default()
             },
-            text(
-                planet.0.name.clone(),
-                13.0,
-                if planet.0.kind == PlanetKind::Viable {
-                    LIFE
-                } else {
-                    FAINT
-                },
-            ),
+            text(body.name.clone(), 13.0, color),
             Visibility::Hidden,
         ));
     }
+
+    commands.spawn((
+        InGame,
+        StructurePointer,
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(56.0),
+            height: Val::Px(56.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        UiTransform::default(),
+        Visibility::Hidden,
+        children![text(">", 50.0, STRUCTURE_COLOR)],
+    ));
+    commands.spawn((
+        InGame,
+        StructurePointerLabel,
+        Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+        text("", 12.0, STRUCTURE_COLOR),
+        Visibility::Hidden,
+    ));
 
     // The wake-up log, low in the middle.
     commands.spawn((
@@ -312,21 +362,32 @@ fn readouts(
     }
 }
 
+/// The labels follow their bodies on screen. The one under the cursor, and the destination,
+/// light up.
+#[allow(clippy::type_complexity)]
 fn planet_labels(
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    planets: Query<(&PlanetBody, &GlobalTransform)>,
+    bodies: Query<(&Clickable, &GlobalTransform)>,
     probe: Query<&Transform, With<Probe>>,
-    mut labels: Query<(&PlanetLabel, &mut Node, &mut Visibility, &mut Text)>,
+    hovered: Res<Hovered>,
+    destination: Res<Destination>,
+    mut labels: Query<(
+        &PlanetLabel,
+        &mut Node,
+        &mut Visibility,
+        &mut Text,
+        &mut TextColor,
+    )>,
 ) {
     let (Ok((camera, camera_transform)), Ok(probe)) = (camera.single(), probe.single()) else {
         return;
     };
-    for (label, mut node, mut visibility, mut text) in &mut labels {
-        let Ok((planet, transform)) = planets.get(label.0) else {
+    for (label, mut node, mut visibility, mut text, mut color) in &mut labels {
+        let Ok((body, transform)) = bodies.get(label.body) else {
             continue;
         };
-        // Above the planet as the camera sees it: there is no other above.
-        let top = transform.translation() + camera_transform.up() * planet.0.radius * 1.3;
+        // Above the body as the camera sees it: there is no other above.
+        let top = transform.translation() + camera_transform.up() * body.radius * 1.3;
         let in_front = camera_transform
             .forward()
             .dot(top - camera_transform.translation())
@@ -336,11 +397,21 @@ fn planet_labels(
                 *visibility = Visibility::Inherited;
                 node.left = Val::Px(at.x - 40.0);
                 node.top = Val::Px(at.y - 22.0);
-                let distance =
-                    probe.translation.distance(transform.translation()) - planet.0.radius;
-                let wanted = format!("{}  {:.0} u", planet.0.name, distance.max(0.0));
+                let distance = probe.translation.distance(transform.translation()) - body.radius;
+                let heading = destination.target == Some(label.body);
+                let wanted = format!(
+                    "{}{}  {:.0} u",
+                    if heading { "> " } else { "" },
+                    body.name,
+                    distance.max(0.0)
+                );
                 if text.0 != wanted {
                     text.0 = wanted;
+                }
+                let lit = heading || hovered.0 == Some(label.body);
+                let wanted_color = if lit { ACCENT } else { label.color };
+                if color.0 != wanted_color {
+                    color.0 = wanted_color;
                 }
             }
             _ => *visibility = Visibility::Hidden,
@@ -348,11 +419,14 @@ fn planet_labels(
     }
 }
 
-const STRUCTURE_KEYS: &str = "ZQSD (WASD) move   |   A/E (Q/E) roll   |   Space / Ctrl rise, sink   |   Shift long-range drive   |   X brake   |   drag to look   |   wheel zoom   |   Tab core";
-const CORE_KEYS: &str = "ZQSD (WASD) move   |   Space / Ctrl up, down along the structure   |   Shift faster   |   drag to look   |   wheel zoom   |   Tab back into the structure";
+const STRUCTURE_KEYS: &str = "Right-click a planet or the star: Move to   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
+const CORE_KEYS: &str = "ZQSD (WASD) move around the structure   |   Space / Ctrl up, down along the structure   |   Shift faster   |   left drag to look   |   wheel zoom   |   Tab back into the structure";
 
+#[allow(clippy::too_many_arguments)]
 fn show_mode(
     piloting: Res<Piloting>,
+    destination: Res<Destination>,
+    bodies: Query<(&Clickable, &Transform)>,
     cores: Query<&Core>,
     probe: Query<&Transform, With<Probe>>,
     core_transforms: Query<&Transform, With<Core>>,
@@ -363,10 +437,26 @@ fn show_mode(
         return;
     };
     let wanted_line = match *piloting {
-        Piloting::Structure => match cores.single().map(|c| c.state) {
-            Ok(crate::probe::CoreState::Returning) => "STRUCTURE  -  core returning".to_string(),
-            _ => "STRUCTURE".to_string(),
-        },
+        Piloting::Structure => {
+            let course = match destination.target.and_then(|t| bodies.get(t).ok()) {
+                Some((body, _)) if destination.arrived => {
+                    format!("holding near {}", body.name)
+                }
+                Some((body, at)) => {
+                    let distance = probe
+                        .single()
+                        .map(|p| p.translation.distance(at.translation) - body.radius)
+                        .unwrap_or(0.0);
+                    format!("moving to {}, {:.0} u", body.name, distance.max(0.0))
+                }
+                None => "adrift: right-click a body to move to it".to_string(),
+            };
+            let core = match cores.single().map(|c| c.state) {
+                Ok(crate::probe::CoreState::Returning) => "  -  core returning",
+                _ => "",
+            };
+            format!("STRUCTURE  -  {course}{core}")
+        }
         Piloting::Core => {
             let distance = match (probe.single(), core_transforms.single()) {
                 (Ok(p), Ok(c)) => p.translation.distance(c.translation),
@@ -384,5 +474,71 @@ fn show_mode(
     };
     if hint.0 != wanted_hint {
         hint.0 = wanted_hint.to_string();
+    }
+}
+
+/// Places the arrow to the structure: on a circle around the middle of the screen, on the side
+/// where the structure is, turned toward it. Behind the camera, it still points the shortest way
+/// round.
+#[allow(clippy::type_complexity)]
+fn point_to_structure(
+    piloting: Res<Piloting>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    camera: Query<&GlobalTransform, With<MainCamera>>,
+    probe: Query<&GlobalTransform, With<Probe>>,
+    cores: Query<&GlobalTransform, With<Core>>,
+    mut pointers: Query<
+        (&mut Node, &mut UiTransform, &mut Visibility),
+        (With<StructurePointer>, Without<StructurePointerLabel>),
+    >,
+    mut labels: Query<
+        (&mut Node, &mut Text, &mut Visibility),
+        (With<StructurePointerLabel>, Without<StructurePointer>),
+    >,
+) {
+    let (
+        Ok((mut node, mut transform, mut visibility)),
+        Ok((mut label_node, mut label, mut label_visibility)),
+    ) = (pointers.single_mut(), labels.single_mut())
+    else {
+        return;
+    };
+    let shown = (|| {
+        if *piloting != Piloting::Core {
+            return None;
+        }
+        let window = windows.single().ok()?;
+        let camera = camera.single().ok()?;
+        let structure = probe.single().ok()?.translation();
+        let core = cores.single().ok()?.translation();
+        // The structure's direction as the camera sees it: x right, y up, z toward the viewer.
+        let seen = camera.rotation().inverse() * (structure - camera.translation());
+        let mut across = Vec2::new(seen.x, -seen.y);
+        if across.length() < 1e-3 {
+            across = Vec2::new(0.0, 1.0);
+        }
+        let direction = across.normalize();
+        let size = Vec2::new(window.width(), window.height());
+        let at = size / 2.0 + direction * size.min_element() * 0.3;
+        Some((at, direction, core.distance(structure)))
+    })();
+    match shown {
+        Some((at, direction, distance)) => {
+            *visibility = Visibility::Inherited;
+            *label_visibility = Visibility::Inherited;
+            node.left = Val::Px(at.x - 28.0);
+            node.top = Val::Px(at.y - 28.0);
+            transform.rotation = Rot2::radians(direction.y.atan2(direction.x));
+            label_node.left = Val::Px(at.x - 40.0);
+            label_node.top = Val::Px(at.y + 28.0);
+            let wanted = format!("structure  {distance:.0} u");
+            if label.0 != wanted {
+                label.0 = wanted;
+            }
+        }
+        None => {
+            *visibility = Visibility::Hidden;
+            *label_visibility = Visibility::Hidden;
+        }
     }
 }

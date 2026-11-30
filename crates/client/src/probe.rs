@@ -8,27 +8,30 @@
 //!   core, which flies on its own with a simpler navigation, the one building will use;
 //! - the **payload**, at the center of the core: the seed of life it carries.
 //!
-//! Flying the structure, space has no up: the view turns freely on every axis, rolls included.
-//! Flying the core, the structure gives the reference: up is the structure's up, as it will be
-//! when building on it.
+//! The structure is never flown by hand: the player right-clicks a body in space and picks "Move
+//! to" (see `navigation.rs`), and the structure flies itself there. Its view has no up: it turns
+//! freely on every axis, rolls included. The core is flown by hand, locally, around the
+//! structure, which gives it its reference: up is the structure's up, as it will be when
+//! building on it. An arrow on screen always points to the structure (see `hud.rs`).
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 
+use crate::navigation::{Clickable, Destination};
 use crate::net::Connection;
 use crate::shapes::{Drop, lathe, tube};
 use crate::sky::MainCamera;
 use crate::system::{PlanetBody, Star};
 use crate::{InGame, Screen, Session};
 
-/// Acceleration in units per second squared, and the speed it tops out at.
-const THRUST: f32 = 40.0;
-const MAX_SPEED: f32 = 120.0;
-/// Shift: the long-range drive.
-const BOOST: f32 = 6.0;
-/// With nothing pressed, the probe's stabilizers bleed off this share of its speed per second.
-const DRIFT_DAMPING: f32 = 0.5;
+/// The autopilot's acceleration, in units per second squared, and its cruising speeds: a share of
+/// the distance left, within these bounds, so a far planet is reached in seconds, not minutes.
+const NAV_ACCEL: f32 = 90.0;
+const CRUISE_MIN: f32 = 25.0;
+const CRUISE_MAX: f32 = 900.0;
+/// With no destination, the stabilizers bleed off this share of the speed per second.
+const DRIFT_DAMPING: f32 = 0.8;
 /// Radians per second the view rolls while Q or E (A or E on AZERTY) is held.
 const ROLL_SPEED: f32 = 1.4;
 const LOOK_SENSITIVITY: f32 = 0.005;
@@ -72,7 +75,9 @@ impl Plugin for ProbePlugin {
             )
             .add_systems(
                 Update,
-                (spin_core, pulse_payload, fire_nozzles).run_if(in_state(Screen::Playing)),
+                (spin_core, pulse_payload, fire_nozzles)
+                    .after(follow)
+                    .run_if(in_state(Screen::Playing)),
             );
     }
 }
@@ -395,7 +400,7 @@ fn switch(
     }
 }
 
-/// Flying the structure: drag to turn the view on its own axes, Q and E (A and E on AZERTY) to
+/// With the structure: drag to turn the view on its own axes, Q and E (A and E on AZERTY) to
 /// roll it; nothing holds it level, there is no level. Flying the core: drag to turn and tilt
 /// against the structure's axes. The wheel brings either view closer.
 #[allow(clippy::too_many_arguments)]
@@ -409,7 +414,8 @@ fn look(
     mut view: ResMut<ProbeView>,
     mut core_view: ResMut<CoreView>,
 ) {
-    let dragging = buttons.pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right);
+    // The left button turns the view; the right one is for the menu of what is clicked.
+    let dragging = buttons.pressed(MouseButton::Left);
     let delta = if dragging { motion.delta } else { Vec2::ZERO };
     let notches = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
@@ -471,50 +477,69 @@ fn boosting(keys: &ButtonInput<KeyCode>) -> bool {
     keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
 }
 
+/// The structure flies itself: to its destination if it has one, holding station once there and
+/// following the body along its orbit; otherwise it slows to a stop.
+#[allow(clippy::type_complexity)]
 fn fly(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    session: Res<Session>,
     view: Res<ProbeView>,
-    piloting: Res<Piloting>,
+    mut destination: ResMut<Destination>,
+    bodies: Query<(&Clickable, &Transform, Option<&PlanetBody>), Without<Probe>>,
     mut probe: Query<(&mut Probe, &mut Transform)>,
 ) {
     let Ok((mut probe, mut transform)) = probe.single_mut() else {
         return;
     };
     let dt = time.delta_secs();
-    let flying = *piloting == Piloting::Structure;
-    let input = if flying {
-        (view.rotation * keys_direction(&keys)).normalize_or_zero()
-    } else {
-        Vec3::ZERO
-    };
-    let boost = if flying && boosting(&keys) {
-        BOOST
-    } else {
-        1.0
-    };
-    let braking = flying && keys.pressed(KeyCode::KeyX);
+    if dt <= 0.0 {
+        return;
+    }
 
-    probe.push = input;
-    probe.velocity += input * THRUST * boost * dt;
-    let top = MAX_SPEED * boost;
-    let speed = probe.velocity.length();
-    if speed > top {
-        // Above the top speed (the boost just released), ease down instead of stopping dead.
-        probe.velocity *= (top / speed).max((-1.5 * dt).exp());
+    let target = destination.target.and_then(|t| bodies.get(t).ok());
+    if destination.target.is_some() && target.is_none() {
+        *destination = Destination::default();
     }
-    if input == Vec3::ZERO || braking {
-        let damping = if braking { 3.0 } else { DRIFT_DAMPING };
-        probe.velocity *= (-damping * dt).exp();
-    }
+    let wanted_velocity = match target {
+        Some((body, body_transform, planet)) => {
+            // Where the body goes: a planet along its orbit, the star nowhere.
+            let body_velocity = planet.map_or(Vec3::ZERO, |planet| {
+                let t = time.elapsed_secs_f64() - session.started;
+                (Vec3::from(planet.0.position_at(t + 0.05))
+                    - Vec3::from(planet.0.position_at(t - 0.05)))
+                    / 0.1
+            });
+            let to = body_transform.translation - transform.translation;
+            let distance = to.length();
+            let left = distance - Destination::standoff(body.radius);
+            if left > 1.0 {
+                destination.arrived = false;
+                // As fast as it can still stop in time, within the cruising bounds.
+                let cruise = (left * 0.5).clamp(CRUISE_MIN, CRUISE_MAX);
+                let speed = (2.0 * NAV_ACCEL * left).sqrt().min(cruise);
+                body_velocity + to / distance * speed
+            } else {
+                destination.arrived = true;
+                // Holding station: matching the body, and easing back to the standoff distance.
+                body_velocity + to / distance.max(0.01) * left * 2.0
+            }
+        }
+        None => probe.velocity * (-DRIFT_DAMPING * dt).exp(),
+    };
+
+    let change = wanted_velocity - probe.velocity;
+    let step = change.clamp_length_max(NAV_ACCEL * dt);
+    probe.velocity += step;
+    // The thrusters show the push: full while it accelerates hard, nothing while it coasts.
+    probe.push = change.normalize_or_zero() * (change.length() / (NAV_ACCEL * 0.25)).min(1.0);
     let velocity = probe.velocity;
     transform.translation += velocity * dt;
 
-    // Under thrust the probe turns its nose where it pushes, keeping the view's roll.
-    if input != Vec3::ZERO {
+    // The nose turns toward where it is pushed hardest, keeping the view's roll.
+    if probe.push.length() > 0.3 {
         let up = view.rotation * Vec3::Y;
-        let target = Transform::default().looking_to(input, up).rotation;
-        transform.rotation = transform.rotation.slerp(target, (dt * 1.8).min(1.0));
+        let aim = Transform::default().looking_to(probe.push, up).rotation;
+        transform.rotation = transform.rotation.slerp(aim, (dt * 1.5).min(1.0));
     }
 }
 

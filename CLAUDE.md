@@ -17,6 +17,9 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
   a sphere: it looks pulled backwards (a drop, round at the nose, drawn out to the tail).
 - 2026-11-25: The player can switch to core mode: the core detaches and is flown alone, with a
   different, simpler navigation, used among other things for building.
+- 2026-11-30: No manual flight in space: the player right-clicks something clickable (a body in
+  space) and picks "Move to". Manual movement is only for the detached core, locally around the
+  structure, and an arrow must always show where the structure is.
 - 2026-11-25: The player must never be able to tell where up is, except in the building mode to come.
   Core mode takes the structure's up as its reference.
 - 2026-11-25: Whatever can sensibly be written in Rust is written in Rust.
@@ -30,6 +33,8 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
 v0.1.0: a menu with a random name and a connect button; a local server; the probe wakes up (fade
 from black, and the wake-up log on the first arrival); flight in a procedural home system; the
 server saves the probe's position. v0.1.1: the probe redrawn as frame, core and payload; a free
-view with roll and no fixed up. v0.1.2: the probe shaped as a drop pulled backwards; core mode (Tab).
+view with roll and no fixed up. v0.1.2: the probe shaped as a drop pulled backwards; core mode (Tab). v0.1.3: navigation by
+right-click "Move to" with an autopilot, no manual flight of the structure; the core moved by
+hand around the structure, with an arrow on screen pointing to it.
 
 Next: not decided yet. Blocks, mining and the payload are all open.

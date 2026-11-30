@@ -5,6 +5,7 @@ use bevy::mesh::TorusMeshBuilder;
 use bevy::prelude::*;
 use mmo_protocol::{Planet, PlanetKind};
 
+use crate::navigation::Clickable;
 use crate::probe::Probe;
 use crate::{InGame, Screen, Session};
 
@@ -49,6 +50,10 @@ pub fn spawn_system(
         .spawn((
             InGame,
             Star {
+                radius: system.star.radius,
+            },
+            Clickable {
+                name: system.name.clone(),
                 radius: system.star.radius,
             },
             Mesh3d(meshes.add(Sphere::new(system.star.radius).mesh().ico(5).expect("fine"))),
@@ -114,6 +119,10 @@ pub fn spawn_system(
             .spawn((
                 InGame,
                 PlanetBody(planet.clone()),
+                Clickable {
+                    name: planet.name.clone(),
+                    radius: planet.radius,
+                },
                 Mesh3d(meshes.add(Sphere::new(planet.radius).mesh().ico(5).expect("fine"))),
                 MeshMaterial3d(materials.add(material)),
                 Transform::from_translation(position),
