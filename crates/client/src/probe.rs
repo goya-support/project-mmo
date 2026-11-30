@@ -2,8 +2,9 @@
 //! reported to the server.
 //!
 //! The probe is three parts nested one inside the other, its whole shape a drop pulled backwards:
-//! - the **structure**, outside: ribs and hoops swept back from a round nose to a pointed tail,
-//!   the main engine at the tail and small thrusters around the nose;
+//! - the **structure**, outside: a hull of three petals swept back from a round nose, slits
+//!   between them showing the core, closing into a tail cone around the main engine, with small
+//!   thrusters set in the petals;
 //! - the **core**, inside: the probe's thinking heart. It detaches: Tab sends the player into the
 //!   core, which flies on its own with a simpler navigation, the one building will use;
 //! - the **payload**, at the center of the core: the seed of life it carries.
@@ -20,7 +21,7 @@ use mmo_protocol::ClientMessage;
 
 use crate::navigation::{Clickable, Destination};
 use crate::net::Connection;
-use crate::shapes::{Drop, lathe, tube};
+use crate::shapes::{Drop, lathe, sector};
 use crate::sky::MainCamera;
 use crate::system::{PlanetBody, Star};
 use crate::{InGame, Screen, Session};
@@ -58,6 +59,11 @@ const CORE: Drop = Drop {
     tail_radius: 0.05,
 };
 const PAYLOAD_RADIUS: f32 = 0.26;
+/// The hull's petals: how many, how wide each is (half of it, in radians: the rest of each
+/// third of the turn is the slit between two petals), and where the closed tail begins.
+const PETALS: usize = 3;
+const PETAL_HALF_WIDTH: f32 = 0.88;
+const TAIL_START: f32 = 3.2;
 
 const NOZZLE_IDLE: LinearRgba = LinearRgba::rgb(0.15, 0.35, 0.6);
 const NOZZLE_FIRING: LinearRgba = LinearRgba::rgb(2.0, 6.0, 16.0);
@@ -148,6 +154,13 @@ pub struct CoreView {
     pub(crate) distance: f32,
 }
 
+impl CoreView {
+    /// The view's orientation in the world, against the structure's.
+    pub fn rotation(&self, structure: Quat) -> Quat {
+        structure * Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+    }
+}
+
 #[derive(Resource)]
 struct ReportTimer(Timer);
 
@@ -184,13 +197,6 @@ fn spawn_probe(
         TimerMode::Repeating,
     )));
 
-    let frame = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.78, 0.8, 0.86),
-        emissive: LinearRgba::rgb(0.03, 0.04, 0.06),
-        metallic: 0.6,
-        perceptual_roughness: 0.4,
-        ..default()
-    });
     let seam = materials.add(StandardMaterial {
         base_color: Color::srgb(0.3, 0.9, 1.0),
         emissive: LinearRgba::rgb(0.5, 2.4, 3.6),
@@ -212,45 +218,63 @@ fn spawn_probe(
         ..default()
     });
 
-    // The ribs: six lines from the nose to the tail along the drop's surface, each swept around
-    // the axis as it goes, so the structure seems drawn backwards.
-    let rib_path = |angle: f32| -> Vec<Vec3> {
-        HULL.profile(40)
-            .into_iter()
-            .map(|(z, r)| {
-                let twist = angle + 0.25 * (z / HULL.tail).max(0.0);
-                Vec3::new(r * twist.cos(), r * twist.sin(), z)
-            })
-            .collect()
-    };
-    let ribs: Vec<_> = (0..6)
-        .map(|k| {
-            meshes.add(tube(
-                &rib_path(k as f32 * std::f32::consts::TAU / 6.0),
-                0.06,
-                6,
+    // The hull: three petals from the nose back, each sweeping a little around the axis as it
+    // runs to the tail, with slits between them where the core shows through; behind them, the
+    // tail closes into a cone around the main engine.
+    let hull = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.87, 0.9),
+        emissive: LinearRgba::rgb(0.02, 0.025, 0.035),
+        metallic: 0.25,
+        perceptual_roughness: 0.45,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let twist = |z: f32| 0.35 * (z / HULL.tail).max(0.0);
+    let profile = HULL.profile(48);
+    let petals_profile: Vec<_> = profile
+        .iter()
+        .copied()
+        .filter(|(z, _)| *z <= TAIL_START)
+        .collect();
+    let mut tail_profile = vec![(TAIL_START, HULL.radius_at(TAIL_START))];
+    tail_profile.extend(profile.iter().copied().filter(|(z, _)| *z > TAIL_START));
+    let petal_centers: Vec<f32> = (0..PETALS)
+        .map(|k| std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / PETALS as f32)
+        .collect();
+    let petals: Vec<_> = petal_centers
+        .iter()
+        .map(|center| {
+            meshes.add(sector(
+                &petals_profile,
+                center - PETAL_HALF_WIDTH,
+                center + PETAL_HALF_WIDTH,
+                24,
+                twist,
             ))
         })
         .collect();
-    let hoop = |z: f32, meshes: &mut Assets<Mesh>| {
-        meshes.add(Torus {
-            minor_radius: 0.07,
-            major_radius: HULL.radius_at(z),
-        })
-    };
-    let hoops: Vec<_> = [-1.2, 0.0, 2.2, 4.4]
-        .into_iter()
-        .map(|z| (z, hoop(z, &mut meshes)))
-        .collect();
+    let tail_twist = twist(TAIL_START);
+    let tail_cone = meshes.add(sector(
+        &tail_profile,
+        0.0,
+        std::f32::consts::TAU,
+        36,
+        move |_| tail_twist,
+    ));
+    // Where the petals meet the tail, a ring of light.
+    let collar = meshes.add(Torus {
+        minor_radius: 0.05,
+        major_radius: HULL.radius_at(TAIL_START) + 0.02,
+    });
     let small_nozzle = meshes.add(Cone {
-        radius: 0.16,
-        height: 0.28,
+        radius: 0.14,
+        height: 0.24,
     });
     let engine_bell = meshes.add(Cone {
         radius: 0.42,
         height: 0.6,
     });
-    let pod = meshes.add(Sphere::new(0.18).mesh().ico(0).expect("fine"));
     let core_shell = meshes.add(lathe(&CORE.profile(28), 24));
     let core_band = meshes.add(Torus {
         minor_radius: 0.025,
@@ -258,29 +282,29 @@ fn spawn_probe(
     });
     let seed = meshes.add(Sphere::new(PAYLOAD_RADIUS).mesh().ico(3).expect("fine"));
 
-    // Hoops lie across the axis: the torus's own axis (Y) turned onto Z.
+    // Rings lie across the axis: the torus's own axis (Y) turned onto Z.
     let across = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let mut nozzles = Vec::new();
     // The main engine at the tail, pointing back.
     nozzles.push((Vec3::Z, Vec3::Z * (HULL.tail + 0.25), engine_bell, 9.0));
-    // Thrusters around the nose hoop and the tail hoop, pointing out, for every other direction.
-    for (z, count) in [(-1.2f32, 4), (4.4, 4)] {
+    // Thrusters set in each petal, near the nose and further back, for every other direction.
+    for z in [-0.9f32, 2.4] {
         let r = HULL.radius_at(z);
-        for k in 0..count {
-            let a = k as f32 * std::f32::consts::TAU / count as f32 + 0.4;
+        for center in &petal_centers {
+            let a = center + twist(z);
             let out = Vec3::new(a.cos(), a.sin(), 0.0);
             nozzles.push((
                 out,
-                out * (r + 0.22) + Vec3::Z * z,
+                out * (r + 0.1) + Vec3::Z * z,
                 small_nozzle.clone(),
                 2.5,
             ));
         }
     }
-    // And one at the nose, pointing forward, to brake and back off.
+    // And one at the tip of the nose, pointing forward, to brake and back off.
     nozzles.push((
         Vec3::NEG_Z,
-        Vec3::NEG_Z * (HULL.nose + 0.2),
+        Vec3::NEG_Z * (HULL.nose + 0.1),
         small_nozzle.clone(),
         2.5,
     ));
@@ -293,20 +317,15 @@ fn spawn_probe(
             Visibility::default(),
         ))
         .with_children(|probe| {
-            for rib in ribs {
-                probe.spawn((Mesh3d(rib), MeshMaterial3d(frame.clone())));
+            for petal in petals {
+                probe.spawn((Mesh3d(petal), MeshMaterial3d(hull.clone())));
             }
-            for (z, mesh) in hoops {
-                probe.spawn((
-                    Mesh3d(mesh),
-                    MeshMaterial3d(if z == 0.0 {
-                        seam.clone()
-                    } else {
-                        frame.clone()
-                    }),
-                    Transform::from_xyz(0.0, 0.0, z).with_rotation(across),
-                ));
-            }
+            probe.spawn((Mesh3d(tail_cone), MeshMaterial3d(hull.clone())));
+            probe.spawn((
+                Mesh3d(collar),
+                MeshMaterial3d(seam.clone()),
+                Transform::from_xyz(0.0, 0.0, TAIL_START).with_rotation(across),
+            ));
             for (outward, at, mesh, flame) in nozzles {
                 let material = materials.add(StandardMaterial {
                     base_color: Color::srgb(0.4, 0.7, 1.0),
@@ -314,11 +333,6 @@ fn spawn_probe(
                     unlit: true,
                     ..default()
                 });
-                probe.spawn((
-                    Mesh3d(pod.clone()),
-                    MeshMaterial3d(frame.clone()),
-                    Transform::from_translation(at - outward * 0.15),
-                ));
                 probe.spawn((
                     Nozzle {
                         outward,
@@ -464,10 +478,10 @@ fn keys_direction(keys: &ButtonInput<KeyCode>) -> Vec3 {
     if pressed(&[KeyCode::KeyA, KeyCode::ArrowLeft]) {
         input.x -= 1.0;
     }
-    if pressed(&[KeyCode::Space]) {
+    if pressed(&[KeyCode::Space, KeyCode::KeyR]) {
         input.y += 1.0;
     }
-    if pressed(&[KeyCode::ControlLeft, KeyCode::KeyC]) {
+    if pressed(&[KeyCode::ControlLeft, KeyCode::KeyC, KeyCode::KeyF]) {
         input.y -= 1.0;
     }
     input
@@ -545,8 +559,8 @@ fn fly(
 
 /// The core: carried while docked, flown while free, flying itself home while returning.
 ///
-/// Free, it moves like a builder: no inertia, forward and sideways in the plane of the
-/// structure's axes, Space and Ctrl along the structure's up.
+/// Free, it moves like a builder: no inertia, along the view (forward where the camera looks, up
+/// to the top of the screen), the view itself turning against the structure's axes, never rolled.
 fn fly_core(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -564,9 +578,11 @@ fn fly_core(
             *transform = structure.with_scale(Vec3::ONE);
         }
         CoreState::Free => {
+            // Along the view: forward is where the camera looks, up is the top of the screen.
+            let view = core_view.rotation(structure.rotation);
             let heading = structure.rotation * Quat::from_rotation_y(core_view.yaw);
             let speed = CORE_SPEED * if boosting(&keys) { 3.0 } else { 1.0 };
-            let wanted = heading * keys_direction(&keys).normalize_or_zero() * speed;
+            let wanted = view * keys_direction(&keys).normalize_or_zero() * speed;
             core.velocity = core.velocity.lerp(wanted, (dt * 10.0).min(1.0));
             let velocity = core.velocity;
             transform.translation += velocity * dt;
@@ -698,7 +714,7 @@ fn follow(
         Piloting::Structure => (probe.translation, view.rotation, view.distance),
         Piloting::Core => (
             core.translation,
-            probe.rotation * Quat::from_euler(EulerRot::YXZ, core_view.yaw, core_view.pitch, 0.0),
+            core_view.rotation(probe.rotation),
             core_view.distance,
         ),
     };

@@ -40,8 +40,8 @@ Flying the core (around the structure; an orange arrow on screen always points t
 
 | Input | Action |
 |---|---|
-| Z, S, Q, D on AZERTY (W, S, A, D on QWERTY), or arrows | forward, back, left, right, in the plane of the structure's axes |
-| Space / Ctrl or C | up / down along the structure's up |
+| Z, S, Q, D on AZERTY (W, S, A, D on QWERTY), or arrows | forward (where the view looks), back, left, right |
+| Space or R / Ctrl, C or F | up / down, as the screen shows them |
 | Shift | three times faster |
 | Left drag | turn and tilt the view (no roll) |
 | Wheel | camera distance |

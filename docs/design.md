@@ -11,9 +11,11 @@ That system is yours. It is both your tutorial and your home base.
 Deliberately not realistic. Three parts nested one inside the other, and the whole is not a
 sphere: it is a drop pulled backwards, round at the nose and drawn out to a point at the tail.
 
-1. **The structure**, outside: six ribs swept back from the nose to the tail, with hoops across
-   them. The main engine is at the tail, and smaller thrusters ring the nose and the tail and sit at
-   the nose's tip. A thruster glows, and its flame grows, when it pushes.
+1. **The structure**, outside: a hull, not a cage. Three petals run back from the round nose,
+   each sweeping a little around the axis, with slits between them where the core glows through;
+   behind them the tail closes into a cone around the main engine, a ring of light where they meet.
+   Smaller thrusters are set in the petals and at the nose's tip. A thruster glows, and its flame
+   grows, when it pushes.
 2. **The core**, inside the structure: the probe's thinking heart, a smaller translucent drop that
    turns on its long axis.
 3. **The payload**, at the center of the core: the seed of life, beating slowly.
@@ -28,7 +30,8 @@ sphere: it is a drop pulled backwards, round at the nose and drawn out to a poin
 - **Core** (Tab): the core detaches and the player moves it by hand, locally, around the
   structure, with a simpler navigation, the one building will use. There is no inertia (it stops
   when nothing is pressed), the view turns and tilts without rolling, and the structure gives the
-  reference: forward and sideways in the plane of its axes, Space and Ctrl along its up. It stays
+  reference for the view, which turns and tilts against its axes; the core moves along the view:
+  forward where the camera looks, up and down as the screen shows them. It stays
   within 250 units of the structure. An orange arrow on screen always points to the structure,
   with the distance to it. Tab again, and the core flies itself back into place.
 

@@ -15,6 +15,8 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
 - 2026-11-25: The probe is not realistic. It is three nested parts: outside, the structure (frame
   and thrusters); inside it, the thinking core; at the core's center, the payload. The whole is not
   a sphere: it looks pulled backwards (a drop, round at the nose, drawn out to the tail).
+- 2026-11-30: The structure must not look like a cage: a hull (petals with slits), not ribs and hoops.
+- 2026-11-30: Moving the core must be intuitive, up and down above all: it moves along the view.
 - 2026-11-25: The player can switch to core mode: the core detaches and is flown alone, with a
   different, simpler navigation, used among other things for building.
 - 2026-11-30: No manual flight in space: the player right-clicks something clickable (a body in
@@ -35,6 +37,7 @@ from black, and the wake-up log on the first arrival); flight in a procedural ho
 server saves the probe's position. v0.1.1: the probe redrawn as frame, core and payload; a free
 view with roll and no fixed up. v0.1.2: the probe shaped as a drop pulled backwards; core mode (Tab). v0.1.3: navigation by
 right-click "Move to" with an autopilot, no manual flight of the structure; the core moved by
-hand around the structure, with an arrow on screen pointing to it.
+hand around the structure, with an arrow on screen pointing to it. v0.1.4: the core moves along
+the view (up and down as on screen); the structure is a hull of three petals, no longer a cage.
 
 Next: not decided yet. Blocks, mining and the payload are all open.

@@ -420,7 +420,7 @@ fn planet_labels(
 }
 
 const STRUCTURE_KEYS: &str = "Right-click a planet or the star: Move to   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
-const CORE_KEYS: &str = "ZQSD (WASD) move around the structure   |   Space / Ctrl up, down along the structure   |   Shift faster   |   left drag to look   |   wheel zoom   |   Tab back into the structure";
+const CORE_KEYS: &str = "ZQSD (WASD) move where you look   |   Space or R up, Ctrl or F down (as on screen)   |   Shift faster   |   left drag to look   |   wheel zoom   |   Tab back into the structure";
 
 #[allow(clippy::too_many_arguments)]
 fn show_mode(
