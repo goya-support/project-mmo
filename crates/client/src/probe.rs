@@ -1,13 +1,15 @@
 //! The player's probe: its model, how it flies, the views that follow it, and its position
 //! reported to the server.
 //!
-//! The probe is three parts nested one inside the other, its whole shape a drop pulled backwards:
-//! - the **structure**, outside: a hull of three petals swept back from a round nose, slits
-//!   between them showing the core, closing into a tail cone around the main engine, with small
-//!   thrusters set in the petals;
-//! - the **core**, inside: the probe's thinking heart. It detaches: Tab sends the player into the
-//!   core, which flies on its own with a simpler navigation, the one building will use;
-//! - the **payload**, at the center of the core: the seed of life it carries.
+//! The probe is three parts nested one inside the other, cut like crystal, its whole shape drawn
+//! backwards like a comet:
+//! - the **structure**, outside: a pointed prow, a long needle of a tail ringed with the halos of
+//!   its drive, two crescent wings that curve around the core and trail far behind, and two thin
+//!   fins; light-gems on the prow, the wings and the fins are its smaller thrusters;
+//! - the **core**, inside, floating in the open between prow, tail and wings: the probe's thinking
+//!   heart, a long cut gem turning on itself, three shards orbiting it. It detaches: Tab sends the
+//!   player into the core, which flies on its own with a simpler navigation;
+//! - the **payload**, at the center of the core: the seed of life it carries, beating.
 //!
 //! The structure is never flown by hand: the player right-clicks a body in space and picks "Move
 //! to" (see `navigation.rs`), and the structure flies itself there. Its view has no up: it turns
@@ -21,7 +23,7 @@ use mmo_protocol::ClientMessage;
 
 use crate::navigation::{Clickable, Destination};
 use crate::net::Connection;
-use crate::shapes::{Drop, lathe, sector};
+use crate::shapes::{bezier, blade, crystal, hexagon, swell};
 use crate::sky::MainCamera;
 use crate::system::{PlanetBody, Star};
 use crate::{InGame, Screen, Session};
@@ -44,26 +46,18 @@ const REPORT_EVERY: f32 = 0.1;
 const CORE_SPEED: f32 = 18.0;
 const CORE_LEASH: f32 = 250.0;
 
-/// The structure's shape.
-const HULL: Drop = Drop {
-    nose: 1.9,
-    tail: 6.5,
-    radius: 1.9,
-    tail_radius: 0.28,
-};
-/// The core's shape: the same drop, smaller.
-const CORE: Drop = Drop {
-    nose: 0.75,
-    tail: 2.1,
-    radius: 0.8,
-    tail_radius: 0.05,
-};
-const PAYLOAD_RADIUS: f32 = 0.26;
-/// The hull's petals: how many, how wide each is (half of it, in radians: the rest of each
-/// third of the turn is the slit between two petals), and where the closed tail begins.
-const PETALS: usize = 3;
-const PETAL_HALF_WIDTH: f32 = 0.88;
-const TAIL_START: f32 = 3.2;
+/// The structure: the prow's point and the ring where it is widest, where the tail begins, widens
+/// and ends; the gap between prow and tail is where the core floats.
+const PROW_TIP: f32 = -4.8;
+const PROW_RING: f32 = -1.9;
+const PROW_BACK: f32 = -1.25;
+const TAIL_FRONT: f32 = 1.25;
+const TAIL_RING: f32 = 2.0;
+const TAIL_END: f32 = 8.2;
+/// The core's gem: how long and how wide; the payload within it.
+const GEM_LENGTH: f32 = 2.0;
+const GEM_WIDTH: f32 = 1.1;
+const PAYLOAD_RADIUS: f32 = 0.22;
 
 const NOZZLE_IDLE: LinearRgba = LinearRgba::rgb(0.15, 0.35, 0.6);
 const NOZZLE_FIRING: LinearRgba = LinearRgba::rgb(2.0, 6.0, 16.0);
@@ -187,7 +181,7 @@ fn spawn_probe(
     commands.insert_resource(ProbeView {
         // Three quarters from behind: the star ahead, the probe's long side in view.
         rotation: attitude * Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-0.25),
-        distance: 16.0,
+        distance: 19.0,
     });
     commands.insert_resource(CoreView {
         yaw: 0.0,
@@ -199,18 +193,34 @@ fn spawn_probe(
         TimerMode::Repeating,
     )));
 
-    let seam = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.3, 0.9, 1.0),
-        emissive: LinearRgba::rgb(0.5, 2.4, 3.6),
+    // Pearl for the prow and the tail, graphite for the wings and fins, light for the rest.
+    let pearl = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.9, 0.9, 0.93),
+        emissive: LinearRgba::rgb(0.03, 0.03, 0.04),
+        metallic: 0.1,
+        perceptual_roughness: 0.3,
         ..default()
     });
-    let shell = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.35, 0.8, 1.0, 0.3),
-        emissive: LinearRgba::rgb(0.05, 0.25, 0.45),
-        alpha_mode: AlphaMode::Blend,
+    let graphite = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.2, 0.22, 0.28),
+        emissive: LinearRgba::rgb(0.02, 0.035, 0.06),
+        metallic: 0.3,
+        perceptual_roughness: 0.35,
         double_sided: true,
         cull_mode: None,
-        perceptual_roughness: 0.15,
+        ..default()
+    });
+    let gem = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.4, 0.85, 1.0, 0.45),
+        emissive: LinearRgba::rgb(0.15, 0.7, 1.2),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.05,
+        ..default()
+    });
+    let shard = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.5, 0.95, 1.0),
+        emissive: LinearRgba::rgb(0.8, 3.2, 4.5),
+        unlit: true,
         ..default()
     });
     let payload = materials.add(StandardMaterial {
@@ -219,97 +229,131 @@ fn spawn_probe(
         unlit: true,
         ..default()
     });
-
-    // The hull: three petals from the nose back, each sweeping a little around the axis as it
-    // runs to the tail, with slits between them where the core shows through; behind them, the
-    // tail closes into a cone around the main engine.
-    let hull = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.87, 0.9),
-        emissive: LinearRgba::rgb(0.02, 0.025, 0.035),
-        metallic: 0.25,
-        perceptual_roughness: 0.45,
-        double_sided: true,
-        cull_mode: None,
+    let aura = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.4, 1.0, 0.6, 0.12),
+        emissive: LinearRgba::rgb(0.1, 0.5, 0.2),
+        alpha_mode: AlphaMode::Add,
+        unlit: true,
         ..default()
     });
-    let twist = |z: f32| 0.35 * (z / HULL.tail).max(0.0);
-    let profile = HULL.profile(48);
-    let petals_profile: Vec<_> = profile
-        .iter()
-        .copied()
-        .filter(|(z, _)| *z <= TAIL_START)
-        .collect();
-    let mut tail_profile = vec![(TAIL_START, HULL.radius_at(TAIL_START))];
-    tail_profile.extend(profile.iter().copied().filter(|(z, _)| *z > TAIL_START));
-    let petal_centers: Vec<f32> = (0..PETALS)
-        .map(|k| std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / PETALS as f32)
-        .collect();
-    let petals: Vec<_> = petal_centers
-        .iter()
-        .map(|center| {
-            meshes.add(sector(
-                &petals_profile,
-                center - PETAL_HALF_WIDTH,
-                center + PETAL_HALF_WIDTH,
-                24,
-                twist,
-            ))
-        })
-        .collect();
-    let tail_twist = twist(TAIL_START);
-    let tail_cone = meshes.add(sector(
-        &tail_profile,
-        0.0,
-        std::f32::consts::TAU,
-        36,
-        move |_| tail_twist,
-    ));
-    // Where the petals meet the tail, a ring of light.
-    let collar = meshes.add(Torus {
-        minor_radius: 0.05,
-        major_radius: HULL.radius_at(TAIL_START) + 0.02,
-    });
-    let small_nozzle = meshes.add(Cone {
-        radius: 0.14,
-        height: 0.24,
-    });
-    let engine_bell = meshes.add(Cone {
-        radius: 0.42,
-        height: 0.6,
-    });
-    let core_shell = meshes.add(lathe(&CORE.profile(28), 24));
-    let core_band = meshes.add(Torus {
-        minor_radius: 0.025,
-        major_radius: CORE.radius * 1.02,
-    });
-    let seed = meshes.add(Sphere::new(PAYLOAD_RADIUS).mesh().ico(3).expect("fine"));
 
-    // Rings lie across the axis: the torus's own axis (Y) turned onto Z.
-    let across = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    let mut nozzles = Vec::new();
-    // The main engine at the tail, pointing back.
-    nozzles.push((Vec3::Z, Vec3::Z * (HULL.tail + 0.25), engine_bell, 9.0));
-    // Thrusters set in each petal, near the nose and further back, for every other direction.
-    for z in [-0.9f32, 2.4] {
-        let r = HULL.radius_at(z);
-        for center in &petal_centers {
-            let a = center + twist(z);
-            let out = Vec3::new(a.cos(), a.sin(), 0.0);
-            nozzles.push((
-                out,
-                out * (r + 0.1) + Vec3::Z * z,
-                small_nozzle.clone(),
-                2.5,
-            ));
+    let prow = meshes.add(crystal(PROW_TIP, PROW_RING, PROW_BACK, &hexagon(1.5, 0.6)));
+    let tail = meshes.add(crystal(
+        TAIL_FRONT,
+        TAIL_RING,
+        TAIL_END,
+        &hexagon(1.1, 0.45),
+    ));
+
+    // A wing: from inside the prow, out around the core in a crescent, and back in toward the
+    // tail's end, thickest in its middle, lifting a little as it goes.
+    let wing = |side: f32| {
+        let steps = 20;
+        let (mut path, mut widths, mut thickness) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let at = bezier(
+                Vec3::new(0.6 * side, 0.0, -2.3),
+                Vec3::new(4.0 * side, 0.0, -0.2),
+                Vec3::new(1.4 * side, 0.0, 7.2),
+                t,
+            ) + Vec3::Y * 0.4 * t;
+            let body = swell(t, 0.6);
+            path.push(at);
+            widths.push(1.4 * body);
+            thickness.push(0.24 * body);
         }
+        (path, widths, thickness)
+    };
+    let (right_path, widths, thickness) = wing(1.0);
+    let right_wing = meshes.add(blade(&right_path, &widths, &thickness, Vec3::Y));
+    let (left_path, _, _) = wing(-1.0);
+    let left_wing = meshes.add(blade(&left_path, &widths, &thickness, Vec3::Y));
+    // The fins: thin blades above and below the tail, swept back.
+    let fin = |side: f32| {
+        let steps = 12;
+        let (mut path, mut widths, mut thickness) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            path.push(bezier(
+                Vec3::new(0.0, 0.1 * side, 2.4),
+                Vec3::new(0.0, 1.7 * side, 4.2),
+                Vec3::new(0.0, 1.0 * side, 7.6),
+                t,
+            ));
+            let body = swell(t, 0.7);
+            widths.push(0.9 * body);
+            thickness.push(0.1 * body);
+        }
+        (path, widths, thickness)
+    };
+    let (top_path, fin_widths, fin_thickness) = fin(1.0);
+    let top_fin = meshes.add(blade(&top_path, &fin_widths, &fin_thickness, Vec3::X));
+    let (bottom_path, _, _) = fin(-1.0);
+    let bottom_fin = meshes.add(blade(&bottom_path, &fin_widths, &fin_thickness, Vec3::X));
+
+    let light_gem = meshes.add(crystal(-0.2, 0.0, 0.2, &hexagon(0.24, 0.24)));
+    let halo = |radius: f32, meshes: &mut Assets<Mesh>| {
+        meshes.add(Torus {
+            minor_radius: 0.05,
+            major_radius: radius,
+        })
+    };
+    let core_gem = meshes.add(crystal(
+        -GEM_LENGTH / 2.0,
+        0.0,
+        GEM_LENGTH / 2.0,
+        &hexagon(GEM_WIDTH, GEM_WIDTH * 0.87),
+    ));
+    let shard_mesh = meshes.add(crystal(-0.28, 0.0, 0.28, &hexagon(0.16, 0.16)));
+    let seed = meshes.add(Sphere::new(PAYLOAD_RADIUS).mesh().ico(3).expect("fine"));
+    let aura_mesh = meshes.add(
+        Sphere::new(PAYLOAD_RADIUS * 2.0)
+            .mesh()
+            .ico(3)
+            .expect("fine"),
+    );
+
+    // The thrusters: the drive's halos around the tail (pushing forward), and light-gems where
+    // the others push from: the prow's tip (braking), the wings' outer edges, the fins' tips.
+    // (where it points, where it stands, the mesh, how far its flame grows, how big it is)
+    let along_z = Quat::from_rotation_arc(Vec3::Y, Vec3::Z);
+    let mut nozzles: Vec<(Vec3, Transform, Handle<Mesh>, f32)> = Vec::new();
+    for (z, radius) in [(3.4, 0.95), (4.8, 0.75), (6.1, 0.55)] {
+        nozzles.push((
+            Vec3::Z,
+            Transform::from_xyz(0.0, 0.0, z).with_rotation(along_z),
+            halo(radius, &mut meshes),
+            0.0,
+        ));
     }
-    // And one at the tip of the nose, pointing forward, to brake and back off.
+    let gem_at = |outward: Vec3, at: Vec3| {
+        Transform::from_translation(at).with_rotation(Quat::from_rotation_arc(Vec3::Z, outward))
+    };
     nozzles.push((
         Vec3::NEG_Z,
-        Vec3::NEG_Z * (HULL.nose + 0.1),
-        small_nozzle.clone(),
+        gem_at(Vec3::NEG_Z, Vec3::new(0.0, 0.0, PROW_TIP - 0.15)),
+        light_gem.clone(),
         2.5,
     ));
+    for (side, path) in [(1.0f32, &right_path), (-1.0, &left_path)] {
+        let outward = Vec3::X * side;
+        nozzles.push((
+            outward,
+            gem_at(outward, path[7] + outward * 0.75),
+            light_gem.clone(),
+            2.5,
+        ));
+    }
+    for (side, path) in [(1.0f32, &top_path), (-1.0, &bottom_path)] {
+        let outward = Vec3::Y * side;
+        nozzles.push((
+            outward,
+            gem_at(outward, path[6] + outward * 0.15),
+            light_gem.clone(),
+            2.5,
+        ));
+    }
 
     commands
         .spawn((
@@ -319,16 +363,12 @@ fn spawn_probe(
             Visibility::default(),
         ))
         .with_children(|probe| {
-            for petal in petals {
-                probe.spawn((Mesh3d(petal), MeshMaterial3d(hull.clone())));
+            probe.spawn((Mesh3d(prow), MeshMaterial3d(pearl.clone())));
+            probe.spawn((Mesh3d(tail), MeshMaterial3d(pearl.clone())));
+            for part in [right_wing, left_wing, top_fin, bottom_fin] {
+                probe.spawn((Mesh3d(part), MeshMaterial3d(graphite.clone())));
             }
-            probe.spawn((Mesh3d(tail_cone), MeshMaterial3d(hull.clone())));
-            probe.spawn((
-                Mesh3d(collar),
-                MeshMaterial3d(seam.clone()),
-                Transform::from_xyz(0.0, 0.0, TAIL_START).with_rotation(across),
-            ));
-            for (outward, at, mesh, flame) in nozzles {
+            for (outward, transform, mesh, flame) in nozzles {
                 let material = materials.add(StandardMaterial {
                     base_color: Color::srgb(0.4, 0.7, 1.0),
                     emissive: NOZZLE_IDLE,
@@ -344,14 +384,13 @@ fn spawn_probe(
                     },
                     Mesh3d(mesh),
                     MeshMaterial3d(material),
-                    // The cone's apex is +Y: turned to point inward, its bell opens outward.
-                    Transform::from_translation(at)
-                        .with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, outward)),
+                    transform,
                 ));
             }
         });
 
-    // The core is its own entity, carried by the structure while docked.
+    // The core is its own entity, carried by the structure while docked: the gem and its shards
+    // turn, the payload at its heart beats.
     commands
         .spawn((
             InGame,
@@ -365,12 +404,14 @@ fn spawn_probe(
         .with_children(|core| {
             core.spawn((CoreSpin, Transform::default(), Visibility::default()))
                 .with_children(|spin| {
-                    spin.spawn((Mesh3d(core_shell), MeshMaterial3d(shell)));
-                    for tilt in [0.0, 0.9] {
+                    spin.spawn((Mesh3d(core_gem), MeshMaterial3d(gem)));
+                    for k in 0..3 {
+                        let angle = k as f32 * std::f32::consts::TAU / 3.0;
                         spin.spawn((
-                            Mesh3d(core_band.clone()),
-                            MeshMaterial3d(seam.clone()),
-                            Transform::from_rotation(across * Quat::from_rotation_z(tilt)),
+                            Mesh3d(shard_mesh.clone()),
+                            MeshMaterial3d(shard.clone()),
+                            Transform::from_xyz(1.05 * angle.cos(), 1.05 * angle.sin(), 0.0)
+                                .with_rotation(Quat::from_rotation_z(angle)),
                         ));
                     }
                 });
@@ -379,7 +420,8 @@ fn spawn_probe(
                 Mesh3d(seed),
                 MeshMaterial3d(payload),
                 Transform::default(),
-            ));
+            ))
+            .with_child((Mesh3d(aura_mesh), MeshMaterial3d(aura)));
         });
 }
 
@@ -652,7 +694,8 @@ fn fire_nozzles(
         let outward = attitude.rotation * nozzle.outward;
         let wanted = (-outward.dot(probe.push)).max(0.0);
         nozzle.glow += (wanted - nozzle.glow) * ease;
-        transform.scale = Vec3::new(1.0, 1.0 + nozzle.glow * nozzle.flame, 1.0);
+        // The light-gems lie along their own Z: they stretch out as they fire.
+        transform.scale = Vec3::new(1.0, 1.0, 1.0 + nozzle.glow * nozzle.flame);
         if let Some(mut material) = materials.get_mut(&nozzle.material) {
             material.emissive = NOZZLE_IDLE + (NOZZLE_FIRING - NOZZLE_IDLE) * nozzle.glow;
         }

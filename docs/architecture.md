@@ -53,7 +53,8 @@ server will take authority over movement once there is something worth cheating 
 - `station.rs`: station cores (the laser construction, the finished core, its blocks) and the
   building mode (its view, the grid, aiming at a face with a ray against each block's box, placing
   and removing blocks, all sent to the server).
-- `shapes.rs`: meshes the primitives lack: the drop profile, solids of revolution, tubes along a path.
+- `shapes.rs`: faceted meshes the primitives lack: crystals (a ring of corners closed by two
+  points), blades (a diamond section swept along a path), Bézier paths, each face flat-shaded.
 - `hud.rs`: the fade from black, the wake-up log of a first arrival, readouts, planet labels.
 
 Everything spawned for a session carries `InGame` and is removed when the session ends.

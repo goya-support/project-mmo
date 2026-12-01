@@ -8,17 +8,22 @@ That system is yours. It is both your tutorial and your home base.
 
 ## The probe
 
-Deliberately not realistic. Three parts nested one inside the other, and the whole is not a
-sphere: it is a drop pulled backwards, round at the nose and drawn out to a point at the tail.
+Deliberately not realistic, and cut like crystal: flat facets, sharp edges. Three parts nested one
+inside the other, the whole drawn backwards like a comet (redesigned from scratch in v0.1.7).
 
-1. **The structure**, outside: a hull, not a cage. Three petals run back from the round nose,
-   each sweeping a little around the axis, with slits between them where the core glows through;
-   behind them the tail closes into a cone around the main engine, a ring of light where they meet.
-   Smaller thrusters are set in the petals and at the nose's tip. A thruster glows, and its flame
-   grows, when it pushes.
-2. **The core**, inside the structure: the probe's thinking heart, a smaller translucent drop that
-   turns on its long axis.
-3. **The payload**, at the center of the core: the seed of life, beating slowly.
+1. **The structure**, outside, open around the core rather than closed on it:
+   - a pearl **prow**, a long faceted point ahead;
+   - a pearl **tail**, a needle reaching far behind, ringed with the three **halos** of the drive,
+     which light up when it pushes forward;
+   - two graphite **wings**, crescents that start inside the prow, curve out around the core and
+     trail back almost to the tail's end, lifting a little as they go;
+   - two thin **fins**, above and below the tail, swept back;
+   - **light-gems**, the smaller thrusters: at the prow's tip (braking), on the wings' outer edges
+     and at the fins' tips. A light-gem glows and stretches when it pushes.
+2. **The core**, floating in the open space between prow, tail and wings: the probe's thinking
+   heart, a long cut gem, translucent and lit from within, turning on its long axis with three
+   shards orbiting it.
+3. **The payload**, at the center of the gem: the seed of life, beating slowly in a faint aura.
 
 ## Two ways to fly
 

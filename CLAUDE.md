@@ -15,7 +15,10 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
 - 2026-11-25: The probe is not realistic. It is three nested parts: outside, the structure (frame
   and thrusters); inside it, the thinking core; at the core's center, the payload. The whole is not
   a sphere: it looks pulled backwards (a drop, round at the nose, drawn out to the tail).
-- 2026-11-30: The structure must not look like a cage: a hull (petals with slits), not ribs and hoops.
+- 2026-11-30: The structure must not look like a cage.
+- 2026-12-01: The probe's design was redone from scratch, keeping the three components: a faceted,
+  crystal-cut comet (prow, needle tail with drive halos, crescent wings, fins; a gem core with
+  orbiting shards; the seed payload at its heart).
 - 2026-11-30: Moving the core must be intuitive, up and down above all: it moves along the view.
 - 2026-11-25: The player can switch to core mode: the core detaches and is flown alone, with a
   different, simpler navigation, used among other things for building.
@@ -44,6 +47,6 @@ hand around the structure, with an arrow on screen pointing to it. v0.1.4: the c
 the view (up and down as on screen); the structure is a hull of three petals, no longer a cage.
 v0.1.5: station cores built with lasers, and a building mode on them (blocks placed and taken
 off, kept by the server). v0.1.6: fix, the probe no longer backs away from a station it holds
-near while blocks are placed.
+near while blocks are placed. v0.1.7: the probe redesigned from scratch as a crystal-cut comet.
 
 Next: not decided yet. Blocks, mining and the payload are all open.
