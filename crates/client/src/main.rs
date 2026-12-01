@@ -4,17 +4,15 @@
 mod atmosphere;
 mod capture;
 mod hud;
+mod journal;
 mod menu;
-mod navigation;
 mod net;
-mod probe;
-mod shapes;
+mod player;
 mod sky;
 mod space;
 mod station;
 mod system;
 mod terrain;
-mod trace;
 
 use bevy::prelude::*;
 use mmo_protocol::Welcome;
@@ -29,7 +27,7 @@ pub enum Screen {
     Playing,
 }
 
-/// The server address the game connects to (`--server host:port`). `--connect` presses WAKE UP
+/// The server address the game connects to (`--server host:port`). `--connect` presses EMBARQUER
 /// at once, for testing.
 #[derive(Resource)]
 pub struct ServerAddress(pub String);
@@ -50,8 +48,6 @@ fn main() {
     let mut server = DEFAULT_SERVER.to_string();
     let mut auto_connect = false;
     let mut capture = None;
-    let mut in_core = false;
-    let mut travel = false;
     let mut scenario = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -69,12 +65,6 @@ fn main() {
             && let Some(value) = args.next()
         {
             scenario = Some(value);
-        }
-        if arg == "--travel" {
-            travel = true;
-        }
-        if arg == "--in-core" {
-            in_core = true;
         }
         if arg == "--connect" {
             auto_connect = true;
@@ -101,24 +91,22 @@ fn main() {
         .insert_resource(ServerAddress(server))
         .insert_resource(menu::AutoConnect(auto_connect || capture.is_some()))
         .insert_resource(capture::Capture(capture))
-        .insert_resource(capture::CaptureInCore(in_core))
-        .insert_resource(capture::CaptureTravel(travel))
         .insert_resource(capture::CaptureScenario {
             name: scenario,
             step: 0,
         })
+        .add_systems(Startup, use_full_font)
         .add_plugins(capture::CapturePlugin)
         .init_state::<Screen>()
         .add_plugins((
             sky::SkyPlugin,
             menu::MenuPlugin,
             system::SystemPlugin,
-            probe::ProbePlugin,
-            hud::HudPlugin,
-            navigation::NavigationPlugin,
-            space::SpacePlugin,
             station::StationPlugin,
-            trace::TracePlugin,
+            player::PlayerPlugin,
+            journal::JournalPlugin,
+            hud::HudPlugin,
+            space::SpacePlugin,
             terrain::TerrainPlugin,
             atmosphere::AtmospherePlugin,
         ))
@@ -131,4 +119,11 @@ fn end_session(mut commands: Commands, entities: Query<Entity, With<InGame>>) {
         commands.entity(entity).despawn();
     }
     commands.remove_resource::<Session>();
+}
+
+/// The font every text uses: DejaVu Sans, which has the accents and signs French needs (the
+/// built-in one has ASCII only). Its licence is beside it in `assets/`.
+fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
+    let font = Font::from_bytes(include_bytes!("../assets/DejaVuSans.ttf").to_vec());
+    fonts.insert(AssetId::default(), font).ok();
 }

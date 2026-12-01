@@ -1,7 +1,7 @@
 //! A galaxy server: one running instance is one galaxy.
 //!
-//! It accepts probes over TCP, gives each new one a home system of its own, and remembers where
-//! every probe is between sessions in `data/<galaxy id>.json`.
+//! It accepts players over TCP and remembers, in `data/<galaxy id>.json`, where each one stands
+//! aboard Everlasting Encounter and which quests they have done.
 //!
 //!     mmo-server [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
 
@@ -55,10 +55,10 @@ async fn main() -> Result<()> {
     let options = options()?;
     let galaxy = Galaxy::load_or_create(&options.data, &options.galaxy_id, options.seed)?;
     println!(
-        "galaxy {} ({}), {} probe(s) known",
+        "galaxy {} ({}), {} player(s) known",
         galaxy.info.name,
         galaxy.info.id,
-        galaxy.probe_count()
+        galaxy.player_count()
     );
     let galaxy = Arc::new(Mutex::new(galaxy));
 
@@ -132,10 +132,9 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
 
     let welcome = galaxy.lock().await.arrive(&name);
     println!(
-        "{address}: {name} wakes up in {} (system #{}){}",
-        welcome.home.name,
-        welcome.home.index,
-        if welcome.first_arrival {
+        "{address}: {name} comes aboard {}{}",
+        mmo_protocol::sol::STATION_NAME,
+        if welcome.place.is_none() {
             ", first arrival"
         } else {
             ""
@@ -147,30 +146,10 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
 
     while let Some(line) = lines.next_line().await? {
         match decode::<ClientMessage>(&line) {
-            Ok(ClientMessage::ProbeState {
-                state,
-                time,
-                rotation,
-            }) => {
-                galaxy.lock().await.moved(&name, state, time, rotation);
-            }
-            Ok(ClientMessage::IntroSeen) => galaxy.lock().await.intro_seen(&name),
-            Ok(ClientMessage::StationBuilt {
-                id,
-                orbit,
-                rotation,
-            }) => {
-                println!("{address}: {name} built station {id}");
-                galaxy
-                    .lock()
-                    .await
-                    .station_built(&name, id, orbit, rotation);
-            }
-            Ok(ClientMessage::PlaceBlock { station, cell }) => {
-                galaxy.lock().await.place_block(&name, station, cell);
-            }
-            Ok(ClientMessage::RemoveBlock { station, cell }) => {
-                galaxy.lock().await.remove_block(&name, station, cell);
+            Ok(ClientMessage::Moved { place }) => galaxy.lock().await.moved(&name, place),
+            Ok(ClientMessage::QuestDone { quest }) => {
+                println!("{address}: {name} completed quest {quest}");
+                galaxy.lock().await.quest_done(&name, &quest);
             }
             Ok(ClientMessage::Hello { .. }) => {}
             Err(error) => println!("{address}: unreadable message: {error}"),

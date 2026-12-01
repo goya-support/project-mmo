@@ -10,9 +10,12 @@
 //! them at the same place on every machine. The probe is not: it falls freely under the gravity
 //! of every [`Gravity`] source.
 
+// Gravity, orbits and the way distances and speeds are written served the probe's flight; they
+// stay for the ship's, which comes next.
+#![allow(dead_code)]
+
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use mmo_protocol::StationOrbit;
 use mmo_protocol::orbit::{State, V3};
 
 use crate::{Screen, Session};
@@ -67,7 +70,8 @@ pub struct Gravity {
 #[derive(Component, Clone, Copy, Debug)]
 pub enum Rails {
     Planet(usize),
-    Station(StationOrbit),
+    /// Everlasting Encounter, near the Sun–Earth L2 point.
+    Station,
 }
 
 /// The world position rendered at the scene's (0, 0, 0): where the camera looks.
@@ -106,11 +110,11 @@ fn ride_rails(
     mut bodies: Query<(&Rails, &mut WorldPos, &mut WorldVel)>,
 ) {
     let now = session.universe_time(&time);
-    let system = &session.welcome.home;
+    let system = &session.welcome.system;
     for (rails, mut position, mut velocity) in &mut bodies {
         let state = match rails {
             Rails::Planet(index) => system.planet_state(*index, now),
-            Rails::Station(orbit) => system.station_state(orbit, now),
+            Rails::Station => mmo_protocol::sol::station_state(system, now),
         };
         position.0 = dvec(state.position);
         velocity.0 = dvec(state.velocity);

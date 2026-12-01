@@ -1,4 +1,4 @@
-//! The first screen: the probe's name, filled in at random, and a button to wake it up.
+//! The first screen: the player's name, filled in at random, and a button to come aboard.
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
@@ -141,7 +141,7 @@ fn spawn_menu(
         .with_children(|root| {
             root.spawn(label("PROJECT MMO", 54.0, TEXT));
             root.spawn(label(
-                "A probe, sent from very far away, a very long time ago.",
+                "2144. Éternelle Rencontre, point de Lagrange L2 Soleil–Terre.",
                 17.0,
                 FAINT,
             ));
@@ -149,7 +149,7 @@ fn spawn_menu(
                 height: Val::Px(30.0),
                 ..default()
             });
-            root.spawn(label("PROBE DESIGNATION", 13.0, FAINT));
+            root.spawn(label("NOM", 13.0, FAINT));
             root.spawn(Node {
                 column_gap: Val::Px(10.0),
                 align_items: AlignItems::Center,
@@ -179,9 +179,9 @@ fn spawn_menu(
                         BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.85)),
                     ))
                     .id();
-                row.spawn(button(DiceButton, "Random", false));
+                row.spawn(button(DiceButton, "Au hasard", false));
             });
-            root.spawn(button(ConnectButton, "WAKE UP", true));
+            root.spawn(button(ConnectButton, "EMBARQUER", true));
             root.spawn((
                 StatusText,
                 label(
@@ -190,7 +190,7 @@ fn spawn_menu(
                     if status.error { ERROR } else { ACCENT },
                 ),
             ));
-            root.spawn(label(&format!("galaxy server: {}", server.0), 13.0, FAINT));
+            root.spawn(label(&format!("serveur : {}", server.0), 13.0, FAINT));
         });
     focus.set(field, FocusCause::Navigated);
 }
@@ -216,11 +216,11 @@ fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddr
     }
     let name = name.trim().to_string();
     if !is_valid_name(&name) {
-        status.text = "A name is 3 to 24 letters, digits, - or _".into();
+        status.text = "Un nom fait de 3 à 24 lettres, chiffres, - ou _".into();
         status.error = true;
         return;
     }
-    status.text = format!("Waking up {name}...");
+    status.text = format!("Embarquement de {name}...");
     status.error = false;
     status.connecting = true;
     commands.insert_resource(LastName(name.clone()));

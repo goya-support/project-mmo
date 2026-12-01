@@ -1,16 +1,23 @@
-//! The camera and what lies behind everything: a field of distant stars and the band of the
-//! galaxy's disc, which travel with the camera so they never get closer.
+//! The camera and what lies behind everything: the real sky, the Milky Way and its stars from a
+//! map (see `milkyway.wgsl`), on a sphere that travels with the camera so it never gets closer.
 
+use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::{
+    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
+    ImageSamplerDescriptor, ImageType,
+};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use mmo_protocol::procgen::Rng;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::ShaderRef;
 
 use crate::Screen;
 
-/// How far the stars are drawn: beyond every system, within the camera's far plane.
-/// Beyond every orbit of the system (a light-week), within the camera's far plane. The projection
-/// is reversed and infinite, so depth stays precise however far this is.
+/// How far the sky is drawn: beyond every orbit of the system (a light-week and more), within the
+/// camera's far plane. The projection is reversed and infinite, so depth stays precise however far
+/// this is.
 const SKY_RADIUS: f32 = 2.0e14;
 pub const FAR_PLANE: f32 = 1.0e16;
 
@@ -18,6 +25,8 @@ pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
+        embedded_asset!(app, "milkyway.wgsl");
+        app.add_plugins(MaterialPlugin::<MilkyWayMaterial>::default());
         app.insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.6, 0.7, 1.0),
             brightness: 160.0,
@@ -57,67 +66,71 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
+/// The sky's material: the map, and how bright it is drawn.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct MilkyWayMaterial {
+    #[texture(0)]
+    #[sampler(1)]
+    map: Handle<Image>,
+    #[uniform(2)]
+    brightness: Vec4,
+}
+
+impl Material for MilkyWayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://mmo_client/milkyway.wgsl".into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+/// The map of the sky, inside the game's binary.
+const MAP: &[u8] = include_bytes!("../assets/milkyway.jpg");
+
 fn spawn_stars(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<MilkyWayMaterial>>,
 ) {
-    let mesh = meshes.add(Sphere::new(1.0).mesh().ico(1).expect("small subdivision"));
-    let tints = [
-        Color::srgb(1.0, 1.0, 1.0),
-        Color::srgb(0.75, 0.85, 1.0),
-        Color::srgb(1.0, 0.85, 0.65),
-        Color::srgb(1.0, 0.7, 0.6),
-        Color::srgb(0.7, 0.8, 1.0),
-    ];
-    let materials: Vec<_> = tints
-        .iter()
-        .flat_map(|tint| {
-            [0.6, 1.5, 4.0].map(|glow| {
-                materials.add(StandardMaterial {
-                    base_color: *tint,
-                    emissive: tint.to_linear() * glow,
-                    unlit: true,
-                    ..default()
-                })
-            })
-        })
-        .collect();
-
-    let mut rng = Rng::new(0xC0FFEE);
-    // The galactic disc tilted across the sky.
-    let band = Quat::from_rotation_x(0.45) * Quat::from_rotation_z(0.2);
-    let mut sky = commands.spawn((Sky, Transform::default(), Visibility::default()));
-    sky.with_children(|parent| {
-        for i in 0..2600 {
-            let direction = if i % 5 < 3 {
-                // In the band: mostly near the disc's plane.
-                let angle = rng.range(0.0, std::f32::consts::TAU);
-                let spread = (rng.unit() - 0.5) * (rng.unit() * 0.35);
-                band * Vec3::new(angle.cos(), spread, angle.sin()).normalize()
-            } else {
-                let z = rng.range(-1.0, 1.0);
-                let angle = rng.range(0.0, std::f32::consts::TAU);
-                let r = (1.0 - z * z).sqrt();
-                Vec3::new(r * angle.cos(), z, r * angle.sin())
-            };
-            let brightness = rng.unit().powi(3);
-            let tier = if brightness > 0.6 {
-                2
-            } else if brightness > 0.2 {
-                1
-            } else {
-                0
-            };
-            let tint = (rng.next_u64() % tints.len() as u64) as usize;
-            let size = (14.0 + brightness * 40.0) * (SKY_RADIUS / 40_000.0);
-            parent.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(materials[tint * 3 + tier].clone()),
-                Transform::from_translation(direction * SKY_RADIUS).with_scale(Vec3::splat(size)),
-            ));
-        }
+    let mut map = Image::from_buffer(
+        MAP,
+        ImageType::Extension("jpg"),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::Default,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect("the sky's map is a valid JPEG");
+    // Around the sky, the map wraps: right ascension 24h meets 0h.
+    map.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
     });
+    // Seen from the inside: the sphere is turned inside out.
+    let sphere = Sphere::new(SKY_RADIUS)
+        .mesh()
+        .uv(96, 48)
+        .with_inverted_winding()
+        .expect("an indexed triangle list");
+    commands.spawn((
+        Sky,
+        Mesh3d(meshes.add(sphere)),
+        MeshMaterial3d(materials.add(MilkyWayMaterial {
+            map: images.add(map),
+            brightness: Vec4::splat(0.9),
+        })),
+        NoFrustumCulling,
+        Transform::default(),
+    ));
 }
 
 fn keep_sky_around_camera(

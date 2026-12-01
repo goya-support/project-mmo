@@ -1,76 +1,51 @@
 # Game design
 
-## Pitch
+The user designs the game; this records what has been decided. Before v0.4.0 the game was about a
+probe planting life in a system of its own; all of that was dropped (see git history).
 
-You are a probe, sent from very far away a very long time ago. You wake up automatically when you
-reach a young star system, carrying a payload: the seed of life, to be planted on a viable world.
-That system is yours. It is both your tutorial and your home base.
+## Lore
 
-## The probe
+- It has been proven, beyond appeal, that the **Big Rip** is how the universe ends, that it cannot
+  be avoided, and that it is near: everything will be torn apart. "Big Rip" is probably the game's
+  name.
+- The year is **2144**.
+- The player is one of the explorers, investigators and scientists humanity sends on open-ended
+  missions, to look anywhere in the cosmos, to the far end of everything if need be, for solutions
+  nobody can find.
+- Their character was trained, but is above all an extremely gifted person. They joined the
+  station three months ago, and must now leave for good.
 
-Deliberately not realistic, and cut like crystal: flat facets, sharp edges. Three parts nested one
-inside the other, the whole drawn backwards like a comet (redesigned from scratch in v0.1.7).
+## Everlasting Encounter
 
-1. **The structure**, outside, open around the core rather than closed on it:
-   - a pearl **prow**, a long faceted point ahead;
-   - a pearl **tail**, a needle reaching far behind, ringed with the three **halos** of the drive,
-     which light up when it pushes forward;
-   - two graphite **wings**, crescents that start inside the prow, curve out around the core and
-     trail back almost to the tail's end, lifting a little as they go;
-   - two thin **fins**, above and below the tail, swept back;
-   - **light-gems**, the smaller thrusters: at the prow's tip (braking), on the wings' outer edges
-     and at the fins' tips. A light-gem glows and stretches when it pushes.
-2. **The core**, floating in the open space between prow, tail and wings: the probe's thinking
-   heart, a long cut gem, translucent and lit from within, turning on its long axis with three
-   shards orbiting it.
-3. **The payload**, at the center of the gem: the seed of life, beating slowly in a faint aura.
+*Éternelle Rencontre* in French. Humanity's first giant station, this far out: at the Sun–Earth L2
+point, 1.5 million km beyond the Earth, where JWST flew, a little off the Sun–Earth line so the
+Earth never hides the Sun. It is where every explorer arrives and leaves from, for a long time to
+come.
 
-## Two ways to fly
+- It has artificial gravity: nobody floats.
+- Its deck faces away from the Sun, so aboard it is always night: through the open ceiling the
+  Milky Way, as the real sky shows it from there (the map is oriented exactly, in the ecliptic
+  frame the whole game uses).
+- Today's walkable part (v0.4.0, basic on purpose): crew quarters where a player first arrives, a
+  corridor, an observation hall, a second corridor, and the spaceport, open to space behind a force
+  field, where the player's ship waits on its pad. About 100 m from the arrival point to the
+  ship's ramp.
 
-- **Structure** (the default): navigation in space, with no manual flight. The player
-  right-clicks something in space (a planet, the star) and picks **Move to**: the probe flies
-  itself there, as fast as it can still stop in time, and holds station near it, following it
-  along its orbit. The distance it holds is fixed on arrival, so a station growing under the
-  player's hands does not push the probe away. **Stop here** brings it to a halt. The view turns freely on every axis and
-  rolls; the probe turns its nose where it pushes.
-- **Core** (Tab): the core detaches and the player moves it by hand, locally, around the
-  structure, with a simpler navigation, the one building will use. There is no inertia (it stops
-  when nothing is pressed), the view turns and tilts without rolling, and the structure gives the
-  reference for the view, which turns and tilts against its axes; the core moves along the view:
-  forward where the camera looks, up and down as the screen shows them. It stays
-  within 250 units of the structure. An orange arrow on screen always points to the structure,
-  with the distance to it. Tab again, and the core flies itself back into place.
+## The first minutes
 
-## Stations (a gameplay trial)
+1. The player arrives and can move at once.
+2. A message, *Rejoignez votre vaisseau sur le spatioport*, shows for a moment and fades.
+3. A quest is added to the journal, with a discreet *Une quête a été ajoutée* beside the journal's
+   button (J).
+4. Glowing chevrons on the deck and a marker on screen (with the distance) lead to the ship: under
+   two minutes at a walk, a quarter of a minute at a run.
+5. At the foot of the ship's ramp, the quest is done.
 
-- **Building a station core.** Right-click empty space and pick **Build a station core here**.
-  The probe stops, and for ten seconds it builds the core ahead of it and off to one side, in a
-  stylized way: three lasers from around its nose flicker over a block that grows out of nothing,
-  sparks where they touch, while three glowing scaffold rings turn around it and close in. Then the
-  finished core is there: a pale block with two rings of light, fixed in the home system and kept
-  by the server. One core is built at a time.
-- **The building mode.** Right-click a station core and pick **Build on this station**. It is the
-  one place with an up, the station's own: a grid of cells lies under the core, the view turns
-  around a focus point without rolling. Blocks go on the faces of the blocks already there,
-  a ghost showing where; a right click takes one off (never the core). Escape or Tab goes back to
-  the structure.
+The ship's control comes next.
 
-## No up
+## Rules of the world
 
-Space has no up. Flying the structure, the view turns freely on every axis, rolls included, and
-nothing on screen marks a vertical: the menu's sky rolls, the planet labels sit above the planets
-as the camera sees them. The structure gives the core's view its reference, and the building
-mode has the station's up, with a grid to show it.
-
-## The false goal
-
-Delivering the payload is the official end, reachable in about ten hours. Like the End in
-Minecraft, it is optional: the real game is the sandbox around it. That means building ships block
-by block, as in Avorion, and blocks with behavior (push, pull, signals, logic), as in early
-StarMade.
-
-## v0.1.0
-
-The first slice: launch the game, pick a name (pre-filled at random) and connect to the local
-galaxy server. You wake up as the probe, with a fade from black and the wake-up log, and fly
-around your home system. There are no blocks, no mining and no payload delivery yet.
+- Real sizes, real distances, real gravity; procedural generation like No Man's Sky to come.
+- Speeds are cheated for now (running is 8 m/s); warp travel and the rest come later.
+- One universe clock for everyone: no time warp.
+- Graphics stay basic until the game is worth making beautiful.

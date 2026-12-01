@@ -1,925 +1,561 @@
-//! Stations: a station core the probe builds in space, and the building mode it opens.
+//! Everlasting Encounter: the station every player starts from, near the Sun–Earth L2 point. What can be walked on
+//! is laid out on a grid of 2-metre cells: crew quarters, a corridor, an observation hall, a
+//! second corridor, and the spaceport where the player's ship waits.
 //!
-//! The player right-clicks empty space and picks "Build a station core here": the probe stops,
-//! and for a few seconds its lasers weave the core out of nothing, scaffold rings closing in on
-//! a growing block. The finished core is fixed in the home system and kept by the server.
+//! The deck faces away from the Sun: above it is always the night side, the Milky Way overhead.
+//! Artificial gravity holds everyone to the deck (along the station's -y), so nobody floats.
 //!
-//! Right-clicking the core offers "Build on this station": the building mode. It is the one place
-//! in the game with an up, the station's own: a grid lies under the core, the view turns around a
-//! focus point without rolling, and blocks are placed on the faces of the blocks already there.
+//! The station is on rails ([`Rails::Station`]): its place comes from the universe clock, the same
+//! for everyone. Everything aboard lives in its own frame: metres from its origin, the deck at y = 0.
 
-use std::collections::HashSet;
+use std::collections::VecDeque;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
-use mmo_protocol::{ClientMessage, MAX_STATION_BLOCKS, StarSystem, StationOrbit};
 
-use crate::navigation::{Clickable, Destination};
-use crate::net::Connection;
-use crate::probe::{Piloting, Probe, ProbeView};
-use crate::sky::MainCamera;
-use crate::space::{Rails, WorldPos, WorldVel, dvec, state, v3};
+use crate::space::{Focus, Rails, Step, WorldPos, WorldVel, dvec};
 use crate::{InGame, Screen, Session};
 
-/// The size of a block, in game units.
-pub const BLOCK: f32 = 2.0;
-/// How long building a station core takes, in seconds.
-const BUILD_TIME: f32 = 10.0;
-/// How far ahead of the probe a station core is built.
-const BUILD_DISTANCE: f32 = 32.0;
-/// How far the building grid reaches from the core, in blocks.
-const GRID_REACH: i32 = 16;
-const LOOK_SENSITIVITY: f32 = 0.005;
-const FOCUS_SPEED: f32 = 12.0;
-/// A right click that moved less than this, in pixels, removes a block instead of turning.
-const CLICK_SLOP: f32 = 6.0;
+/// A cell of the grid is this many metres a side.
+pub const CELL: f32 = 2.0;
+
+/// Where a new arrival appears, and which way they face (radians about the station's up; 0 looks
+/// along -z, toward the spaceport).
+pub const ARRIVAL: Vec3 = Vec3::new(5.0, 0.0, 5.0);
+pub const ARRIVAL_HEADING: f32 = 0.0;
+
+/// Where the player boards their ship: at the foot of its ramp.
+pub const BOARDING: Vec3 = Vec3::new(6.0, 0.0, -96.0);
+/// Within this many metres of it, they are aboard.
+pub const BOARDING_REACH: f32 = 3.5;
+
+/// The ship on its pad: its centre on the deck, its nose toward -z (the open side).
+const SHIP_AT: Vec3 = Vec3::new(6.0, 0.0, -112.0);
 
 pub struct StationPlugin;
 
 impl Plugin for StationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StationRequest>()
-            .init_resource::<ConstructionProgress>()
-            .add_systems(
-                OnEnter(Screen::Playing),
-                (setup_assets, spawn_known_stations).chain(),
-            )
+        app.insert_resource(Deck::layout())
+            .add_systems(OnEnter(Screen::Playing), spawn_station)
             .add_systems(
                 Update,
-                (
-                    (handle_request, construct)
-                        .chain()
-                        .in_set(crate::space::Step::Late),
-                    turn_rings,
-                    fit_click_radius,
-                    (
-                        leave_building.after(crate::probe::switch),
-                        aim_block,
-                        place_and_remove,
-                    )
-                        .chain(),
-                )
-                    .run_if(in_state(Screen::Playing)),
-            )
-            // The building view is set around the floating origin, like the probe's.
-            .add_systems(
-                PostUpdate,
-                build_view
-                    .after(crate::probe::follow)
-                    .before(bevy::transform::TransformSystems::Propagate)
+                turn_from_sun
+                    .in_set(Step::Late)
                     .run_if(in_state(Screen::Playing)),
             );
     }
 }
 
-/// What the menu asked of stations, done on the next frame.
-#[derive(Resource, Default)]
-pub struct StationRequest(pub Option<StationOrder>);
+/// The station itself: the entity everything aboard hangs from.
+#[derive(Component)]
+pub struct Station;
 
-pub enum StationOrder {
-    /// Start building a station core in front of the probe.
-    BuildHere,
-    /// Open the building mode on this station.
-    Enter(Entity),
-    /// A finished station with these blocks, at once, for captures.
-    BuildInstantly(Vec<IVec3>),
+/// What a cell of the deck is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cell {
+    /// The station's hull: a wall where it meets the deck.
+    Hull,
+    /// Deck, in a room of this height (metres up to the ceiling's beams).
+    Floor { ceiling: f32 },
+    /// Open space beyond a force field: the spaceport's mouth.
+    Field,
 }
 
-/// How far the station core under construction is, from 0 to 1, if one is.
-#[derive(Resource, Default)]
-pub struct ConstructionProgress(pub Option<f32>);
-
-/// A station: its id on the server, and the cells of its blocks, the core's included.
-#[derive(Component)]
-pub struct Station {
-    pub id: u64,
-    pub cells: HashSet<IVec3>,
-}
-
-/// A block of a station, at its cell.
-#[derive(Component)]
-struct BlockCell(IVec3);
-
-/// The ring of light turning around a station core.
-#[derive(Component)]
-struct StationRing(f32);
-
-/// A station core being built, on the orbit it will keep.
-#[derive(Component)]
-struct Construction {
-    id: u64,
-    started: f64,
-    orbit: StationOrbit,
-}
-
-#[derive(Component)]
-struct Scaffold {
-    axis: Vec3,
-    speed: f32,
-}
-
-#[derive(Component)]
-struct Growing;
-
-#[derive(Component)]
-struct Spark(u32);
-
-#[derive(Component)]
-struct Laser(usize);
-
-/// Where the next block goes (shown by the ghost), and which block a right click would take off.
-#[derive(Resource, Default)]
-struct Aim {
-    place: Option<IVec3>,
-    remove: Option<IVec3>,
-}
-
-#[derive(Component)]
-struct Ghost;
-
-#[derive(Component)]
-struct Grid;
-
-/// The building view: around a focus point in the station's grid, turning against the station's
-/// axes, never rolling.
+/// The walkable deck, as a grid.
 #[derive(Resource)]
-pub struct BuildView {
-    focus: Vec3,
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    /// How far the cursor has moved since the right button went down.
-    right_drag: f32,
+pub struct Deck {
+    /// The grid's first cell, in cells.
+    min: IVec2,
+    size: IVec2,
+    cells: Vec<Cell>,
 }
 
-#[derive(Resource)]
-struct StationAssets {
-    core: Handle<Mesh>,
-    block: Handle<Mesh>,
-    ring: Handle<Mesh>,
-    scaffold: Handle<Mesh>,
-    spark: Handle<Mesh>,
-    beam: Handle<Mesh>,
-    hull: Handle<StandardMaterial>,
-    panel: Handle<StandardMaterial>,
-    glow: Handle<StandardMaterial>,
-    laser: Handle<StandardMaterial>,
-    growing: Handle<StandardMaterial>,
-    ghost: Handle<StandardMaterial>,
-    grid: Handle<StandardMaterial>,
-}
-
-fn setup_assets(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    commands.insert_resource(Aim::default());
-    commands.insert_resource(StationRequest::default());
-    commands.insert_resource(ConstructionProgress::default());
-    commands.insert_resource(StationAssets {
-        core: meshes.add(Cuboid::from_length(BLOCK)),
-        block: meshes.add(Cuboid::from_length(BLOCK * 0.97)),
-        ring: meshes.add(Torus {
-            minor_radius: 0.06,
-            major_radius: BLOCK * 0.95,
-        }),
-        scaffold: meshes.add(Torus {
-            minor_radius: 0.05,
-            major_radius: 1.0,
-        }),
-        spark: meshes.add(Sphere::new(0.09).mesh().ico(1).expect("fine")),
-        beam: meshes.add(Cylinder::new(0.045, 1.0)),
-        // Hardly metallic: metal mirrors the black of space, and a station on the night side
-        // went black with it. A faint glow of their own keeps their shapes readable there.
-        hull: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.88, 0.89, 0.92),
-            emissive: LinearRgba::rgb(0.06, 0.065, 0.08),
-            metallic: 0.05,
-            perceptual_roughness: 0.6,
-            ..default()
-        }),
-        panel: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.62, 0.68, 0.78),
-            emissive: LinearRgba::rgb(0.04, 0.05, 0.07),
-            metallic: 0.05,
-            perceptual_roughness: 0.7,
-            ..default()
-        }),
-        glow: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.3, 0.9, 1.0),
-            emissive: LinearRgba::rgb(0.6, 2.8, 4.0),
-            unlit: true,
-            ..default()
-        }),
-        laser: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.6, 0.3),
-            emissive: LinearRgba::rgb(9.0, 3.5, 0.8),
-            unlit: true,
-            ..default()
-        }),
-        growing: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.5, 0.9, 1.0, 0.45),
-            emissive: LinearRgba::rgb(0.4, 1.6, 2.6),
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-        ghost: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.4, 0.9, 1.0, 0.25),
-            emissive: LinearRgba::rgb(0.2, 0.8, 1.2),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            ..default()
-        }),
-        grid: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.4, 0.7, 1.0, 0.22),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-    });
-}
-
-fn spawn_known_stations(
-    mut commands: Commands,
-    session: Res<Session>,
-    time: Res<Time>,
-    assets: Res<StationAssets>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    let now = session.universe_time(&time);
-    for station in &session.welcome.stations {
-        let cells = station.blocks.iter().map(|c| IVec3::from_array(*c));
-        let at = session.welcome.home.station_state(&station.orbit, now);
-        spawn_station(
-            &mut commands,
-            &assets,
-            &mut meshes,
-            station.id,
-            station.orbit,
-            dvec(at.position),
-            Quat::from_array(station.rotation).normalize(),
-            cells,
-        );
-    }
-}
-
-/// The orbit something at `position` with `velocity` (around the star) keeps from `now` on:
-/// around the body whose gravity rules there.
-fn orbit_here(system: &StarSystem, position: DVec3, velocity: DVec3, now: f64) -> StationOrbit {
-    let parent = system.dominant(v3(position), now);
-    let (body_position, body_velocity) = match parent {
-        Some(i) => {
-            let body = system.planet_state(i, now);
-            (dvec(body.position), dvec(body.velocity))
-        }
-        None => (DVec3::ZERO, DVec3::ZERO),
-    };
-    StationOrbit {
-        parent,
-        state: state(position - body_position, velocity - body_velocity),
-        epoch: now,
-    }
-}
-
-fn block_bundle(assets: &StationAssets, cell: IVec3) -> impl Bundle {
-    (
-        BlockCell(cell),
-        Mesh3d(assets.block.clone()),
-        MeshMaterial3d(assets.panel.clone()),
-        Transform::from_translation(cell.as_vec3() * BLOCK),
-    )
-}
-
-/// A finished station on its orbit: the core, its ring, its blocks, and the grid of the building
-/// mode, hidden until then.
-#[allow(clippy::too_many_arguments)]
-fn spawn_station(
-    commands: &mut Commands,
-    assets: &StationAssets,
-    meshes: &mut Assets<Mesh>,
-    id: u64,
-    orbit: StationOrbit,
-    at: DVec3,
-    rotation: Quat,
-    blocks: impl IntoIterator<Item = IVec3>,
-) -> Entity {
-    let blocks: Vec<IVec3> = blocks.into_iter().filter(|c| *c != IVec3::ZERO).collect();
-    let mut cells: HashSet<IVec3> = blocks.iter().copied().collect();
-    cells.insert(IVec3::ZERO);
-    let grid = meshes.add(grid_mesh());
-    commands
-        .spawn((
-            InGame,
-            Station { id, cells },
-            Clickable {
-                name: "Station core".into(),
-                radius: BLOCK,
-            },
-            Rails::Station(orbit),
-            WorldPos(at),
-            WorldVel::default(),
-            Transform::from_rotation(rotation),
-            Visibility::default(),
-        ))
-        .with_children(|station| {
-            station.spawn((
-                BlockCell(IVec3::ZERO),
-                Mesh3d(assets.core.clone()),
-                MeshMaterial3d(assets.hull.clone()),
-            ));
-            for (k, speed) in [(0, 0.6f32), (1, -0.45)] {
-                station.spawn((
-                    StationRing(speed),
-                    Mesh3d(assets.ring.clone()),
-                    MeshMaterial3d(assets.glow.clone()),
-                    Transform::from_rotation(Quat::from_rotation_x(k as f32 * 1.2)),
-                ));
-            }
-            for cell in blocks {
-                station.spawn(block_bundle(assets, cell));
-            }
-            station.spawn((
-                Grid,
-                Mesh3d(grid),
-                MeshMaterial3d(assets.grid.clone()),
-                Transform::from_xyz(0.0, -BLOCK / 2.0, 0.0),
-                Visibility::Hidden,
-            ));
-        })
-        .id()
-}
-
-/// Lines across the station's horizontal plane, one per cell: the building mode's floor.
-fn grid_mesh() -> Mesh {
-    let mut positions = Vec::new();
-    let reach = GRID_REACH as f32 * BLOCK + BLOCK / 2.0;
-    for i in -GRID_REACH..=GRID_REACH + 1 {
-        let at = (i as f32 - 0.5) * BLOCK;
-        positions.push([at, 0.0, -reach]);
-        positions.push([at, 0.0, reach]);
-        positions.push([-reach, 0.0, at]);
-        positions.push([reach, 0.0, at]);
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    let indices = (0..positions.len() as u32).collect();
-    Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_indices(Indices::U32(indices))
-}
-
-fn new_station_id(time: &Time) -> u64 {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    mmo_protocol::procgen::Rng::new(nanos ^ time.elapsed().as_nanos() as u64).next_u64() >> 11
-}
-
-#[allow(clippy::too_many_arguments)]
-fn handle_request(
-    mut commands: Commands,
-    mut request: ResMut<StationRequest>,
-    time: Res<Time>,
-    assets: Res<StationAssets>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut piloting: ResMut<Piloting>,
-    mut destination: ResMut<Destination>,
-    view: Res<ProbeView>,
-    session: Res<Session>,
-    probe: Query<(&Transform, &WorldPos, &WorldVel), With<Probe>>,
-    constructions: Query<(), With<Construction>>,
-    connection: Option<Res<Connection>>,
-) {
-    let Some(order) = request.0.take() else {
-        return;
-    };
-    let Ok((probe, probe_at, probe_velocity)) = probe.single() else {
-        return;
-    };
-    // Ahead of the probe and off to one side, where the view sees it past the hull, moving as
-    // the probe moves: the station keeps the probe's orbit.
-    let now = session.universe_time(&time);
-    let site_at =
-        probe_at.0 + (view.rotation * (Vec3::new(0.45, 0.15, -1.0) * BUILD_DISTANCE)).as_dvec3();
-    let orbit = orbit_here(&session.welcome.home, site_at, probe_velocity.0, now);
-    let site = Transform::from_rotation(probe.rotation);
-    match order {
-        StationOrder::BuildHere => {
-            if !constructions.is_empty() {
-                return;
-            }
-            // The probe stops to build.
-            *destination = Destination::default();
-            commands
-                .spawn((
-                    Rails::Station(orbit),
-                    WorldPos(site_at),
-                    WorldVel(probe_velocity.0),
-                ))
-                .insert(construction_bundle(
-                    new_station_id(&time),
-                    time.elapsed_secs_f64(),
-                    orbit,
-                    site,
-                ))
-                .with_children(|c| construction_parts(c, &assets));
-            spawn_lasers(&mut commands, &assets);
-        }
-        StationOrder::Enter(station) => {
-            *piloting = Piloting::Building(station);
-            commands.insert_resource(BuildView {
-                focus: Vec3::ZERO,
-                yaw: 0.7,
-                pitch: -0.45,
-                distance: 16.0,
-                right_drag: 0.0,
-            });
-        }
-        StationOrder::BuildInstantly(blocks) => {
-            let id = new_station_id(&time);
-            spawn_station(
-                &mut commands,
-                &assets,
-                &mut meshes,
-                id,
-                orbit,
-                site_at,
-                site.rotation,
-                blocks.iter().copied(),
-            );
-            if let Some(connection) = &connection {
-                connection.send(ClientMessage::StationBuilt {
-                    id,
-                    orbit,
-                    rotation: site.rotation.to_array(),
-                });
-                for cell in blocks {
-                    connection.send(ClientMessage::PlaceBlock {
-                        station: id,
-                        cell: cell.to_array(),
-                    });
+impl Deck {
+    /// The rooms, in cells: `[x0, x1) × [z0, z1)` and their ceiling's height.
+    fn layout() -> Self {
+        let rooms: [(i32, i32, i32, i32, f32); 5] = [
+            // Crew quarters, where a new arrival appears.
+            (0, 5, 0, 4, 4.0),
+            // The first corridor, north.
+            (2, 4, -12, 0, 4.0),
+            // The observation hall.
+            (-4, 10, -24, -12, 7.0),
+            // The second corridor.
+            (2, 4, -40, -24, 4.0),
+            // The spaceport.
+            (-10, 16, -66, -40, 16.0),
+        ];
+        let min = IVec2::new(-12, -70);
+        let size = IVec2::new(30, 76);
+        let mut cells = vec![Cell::Hull; (size.x * size.y) as usize];
+        let index = |x: i32, z: i32| ((z - min.y) * size.x + (x - min.x)) as usize;
+        for (x0, x1, z0, z1, ceiling) in rooms {
+            for z in z0..z1 {
+                for x in x0..x1 {
+                    cells[index(x, z)] = Cell::Floor { ceiling };
                 }
             }
         }
-    }
-}
-
-/// The construction site: three scaffold rings, the block growing between them, sparks where the
-/// lasers touch it, and the lasers themselves from the probe.
-fn construction_bundle(id: u64, now: f64, orbit: StationOrbit, site: Transform) -> impl Bundle {
-    (
-        InGame,
-        Construction {
-            id,
-            started: now,
-            orbit,
-        },
-        site,
-        Visibility::default(),
-    )
-}
-
-fn construction_parts(c: &mut ChildSpawnerCommands, assets: &StationAssets) {
-    for (axis, speed) in [
-        (Vec3::X, 2.4f32),
-        (Vec3::new(0.0, 0.6, 0.8).normalize(), -1.9),
-        (Vec3::new(0.7, 0.7, 0.0).normalize(), 1.5),
-    ] {
-        c.spawn((
-            Scaffold { axis, speed },
-            Mesh3d(assets.scaffold.clone()),
-            MeshMaterial3d(assets.glow.clone()),
-            Transform::from_rotation(Quat::from_rotation_arc(Vec3::Y, axis)),
-        ));
-    }
-    c.spawn((
-        Growing,
-        Mesh3d(assets.core.clone()),
-        MeshMaterial3d(assets.growing.clone()),
-        Transform::from_scale(Vec3::splat(0.01)),
-    ));
-    for k in 0..14 {
-        c.spawn((
-            Spark(k),
-            Mesh3d(assets.spark.clone()),
-            MeshMaterial3d(assets.laser.clone()),
-        ));
-    }
-}
-
-fn spawn_lasers(commands: &mut Commands, assets: &StationAssets) {
-    for k in 0..3 {
-        commands.spawn((
-            InGame,
-            Laser(k),
-            Mesh3d(assets.beam.clone()),
-            MeshMaterial3d(assets.laser.clone()),
-            Transform::default(),
-        ));
-    }
-}
-
-/// A cheap, stable pseudo-random number in [0, 1) from two integers.
-fn noise(a: u32, b: u32) -> f32 {
-    let mut x = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    (x & 0xFFFF) as f32 / 65536.0
-}
-
-/// A point on the surface of the growing block, picked by `seed`.
-fn surface_point(seed: u32, half: f32) -> Vec3 {
-    let face = seed % 6;
-    let u = (noise(seed, 1) * 2.0 - 1.0) * half;
-    let v = (noise(seed, 2) * 2.0 - 1.0) * half;
-    match face {
-        0 => Vec3::new(half, u, v),
-        1 => Vec3::new(-half, u, v),
-        2 => Vec3::new(u, half, v),
-        3 => Vec3::new(u, -half, v),
-        4 => Vec3::new(u, v, half),
-        _ => Vec3::new(u, v, -half),
-    }
-}
-
-/// The construction under way, and its end: the finished core, sent to the server.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn construct(
-    mut commands: Commands,
-    time: Res<Time>,
-    assets: Res<StationAssets>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut progress: ResMut<ConstructionProgress>,
-    connection: Option<Res<Connection>>,
-    sites: Query<(Entity, &Construction, &Transform, &WorldPos, &Children)>,
-    probe: Query<&Transform, (With<Probe>, Without<Construction>)>,
-    mut parts: Query<
-        (
-            &mut Transform,
-            Option<&Scaffold>,
-            Option<&Spark>,
-            Has<Growing>,
-        ),
-        (Without<Construction>, Without<Probe>, Without<Laser>),
-    >,
-    mut lasers: Query<
-        (Entity, &Laser, &mut Transform),
-        (
-            Without<Construction>,
-            Without<Probe>,
-            Without<Scaffold>,
-            Without<Growing>,
-            Without<Spark>,
-        ),
-    >,
-) {
-    let Ok((site_entity, construction, site, site_at, children)) = sites.single() else {
-        progress.0 = None;
-        return;
-    };
-    let now = time.elapsed_secs_f64();
-    let t = (((now - construction.started) as f32) / BUILD_TIME).clamp(0.0, 1.0);
-    progress.0 = Some(t);
-    let eased = t * t * (3.0 - 2.0 * t);
-    let tick = (now * 14.0) as u32;
-
-    for child in children.iter() {
-        let Ok((mut transform, scaffold, spark, growing)) = parts.get_mut(child) else {
-            continue;
-        };
-        if let Some(scaffold) = scaffold {
-            // The rings close in on the block as it grows.
-            let radius = 6.0 - 4.4 * eased;
-            transform.rotate_axis(
-                Dir3::new(scaffold.axis.cross(Vec3::Y).normalize_or(Vec3::Z)).unwrap_or(Dir3::Z),
-                scaffold.speed * time.delta_secs(),
-            );
-            transform.scale = Vec3::splat(radius);
-        } else if let Some(spark) = spark {
-            let half = BLOCK / 2.0 * eased.max(0.05);
-            transform.translation = surface_point(tick.wrapping_add(spark.0 * 7919), half);
-            transform.scale = Vec3::splat(0.6 + noise(tick, spark.0) * 1.4);
-        } else if growing {
-            transform.scale = Vec3::splat(eased.max(0.01));
-            transform.rotation = Quat::from_rotation_y((1.0 - eased) * 3.0);
+        // The spaceport's mouth, open to space beyond a force field.
+        for x in -10..16 {
+            for z in -68..-66 {
+                cells[index(x, z)] = Cell::Field;
+            }
         }
+        Self { min, size, cells }
     }
 
-    // The lasers: from three points around the probe's nose to the block, flickering.
-    if let Ok(probe) = probe.single() {
-        for (_, laser, mut transform) in &mut lasers {
-            let angle = std::f32::consts::FRAC_PI_2 + laser.0 as f32 * std::f32::consts::TAU / 3.0;
-            let from = probe.transform_point(Vec3::new(1.3 * angle.cos(), 1.3 * angle.sin(), -1.0));
-            let half = BLOCK / 2.0 * eased.max(0.05);
-            let to = site.transform_point(surface_point(
-                tick.wrapping_add(laser.0 as u32 * 104_729),
-                half,
-            ));
-            let span = to - from;
-            let width = 0.6 + noise(tick, 99 + laser.0 as u32) * 0.9;
-            transform.translation = from + span / 2.0;
-            transform.rotation = Quat::from_rotation_arc(Vec3::Y, span.normalize_or(Vec3::Y));
-            transform.scale = Vec3::new(width, span.length(), width);
+    /// The cell at grid coordinates `(x, z)`; hull outside the grid.
+    pub fn cell(&self, x: i32, z: i32) -> Cell {
+        let local = IVec2::new(x, z) - self.min;
+        if local.x < 0 || local.y < 0 || local.x >= self.size.x || local.y >= self.size.y {
+            return Cell::Hull;
         }
+        self.cells[(local.y * self.size.x + local.x) as usize]
     }
 
-    if t >= 1.0 {
-        commands.entity(site_entity).despawn();
-        for (laser, _, _) in &lasers {
-            commands.entity(laser).despawn();
-        }
-        progress.0 = None;
-        spawn_station(
-            &mut commands,
-            &assets,
-            &mut meshes,
-            construction.id,
-            construction.orbit,
-            site_at.0,
-            site.rotation,
-            [],
+    fn cell_at(&self, x: f32, z: f32) -> Cell {
+        self.cell((x / CELL).floor() as i32, (z / CELL).floor() as i32)
+    }
+
+    /// Whether a body of this radius can stand at `(x, z)`: every cell it touches is deck, and it
+    /// keeps clear of the ship.
+    pub fn walkable(&self, x: f32, z: f32, radius: f32) -> bool {
+        let corners = [
+            (x - radius, z - radius),
+            (x + radius, z - radius),
+            (x - radius, z + radius),
+            (x + radius, z + radius),
+            (x, z),
+        ];
+        let on_deck = corners
+            .iter()
+            .all(|(cx, cz)| matches!(self.cell_at(*cx, *cz), Cell::Floor { .. }));
+        // The ship's body, a box on its pad (its ramp, behind, can be walked to).
+        let ship = (x - SHIP_AT.x).abs() < 3.0 + radius && (z - SHIP_AT.z).abs() < 11.0 + radius;
+        on_deck && !ship
+    }
+
+    /// The way from one point of the deck to another, cell by cell (breadth first), as points at
+    /// the cells' centres. Empty when there is none.
+    pub fn path(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        let start = IVec2::new(
+            (from.x / CELL).floor() as i32,
+            (from.z / CELL).floor() as i32,
         );
-        if let Some(connection) = connection {
-            connection.send(ClientMessage::StationBuilt {
-                id: construction.id,
-                orbit: construction.orbit,
-                rotation: site.rotation.to_array(),
-            });
-        }
-    }
-}
-
-fn turn_rings(time: Res<Time>, mut rings: Query<(&StationRing, &mut Transform)>) {
-    for (ring, mut transform) in &mut rings {
-        transform.rotate_local_z(ring.0 * time.delta_secs());
-    }
-}
-
-/// A station is clicked within the sphere around all its blocks.
-fn fit_click_radius(mut stations: Query<(&Station, &mut Clickable), Changed<Station>>) {
-    for (station, mut clickable) in &mut stations {
-        let reach = station
-            .cells
-            .iter()
-            .map(|c| c.as_vec3().length())
-            .fold(0.0, f32::max);
-        clickable.radius = reach * BLOCK + BLOCK;
-    }
-}
-
-/// Escape or Tab leaves the building mode, back to the structure.
-fn leave_building(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut piloting: ResMut<Piloting>,
-    mut grids: Query<&mut Visibility, With<Grid>>,
-    mut ghosts: Query<Entity, With<Ghost>>,
-    mut commands: Commands,
-) {
-    let building = matches!(*piloting, Piloting::Building(_));
-    if building && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab)) {
-        *piloting = Piloting::Structure;
-    }
-    if !matches!(*piloting, Piloting::Building(_)) {
-        for mut grid in &mut grids {
-            *grid = Visibility::Hidden;
-        }
-        for ghost in &mut ghosts {
-            commands.entity(ghost).despawn();
-        }
-    }
-}
-
-/// The building view: right drag turns it, the wheel brings it closer, ZQSD move its focus across
-/// the station's floor, Space or R and Ctrl or F up and down the station's up.
-#[allow(clippy::too_many_arguments)]
-fn build_view(
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
-    piloting: Res<Piloting>,
-    view: Option<ResMut<BuildView>>,
-    stations: Query<&Transform, (With<Station>, Without<MainCamera>)>,
-    mut grids: Query<(&ChildOf, &mut Visibility), With<Grid>>,
-    mut camera: Query<&mut Transform, With<MainCamera>>,
-) {
-    let (Piloting::Building(station_entity), Some(mut view)) = (*piloting, view) else {
-        return;
-    };
-    let (Ok(station), Ok(mut camera)) = (stations.get(station_entity), camera.single_mut()) else {
-        return;
-    };
-    for (parent, mut visibility) in &mut grids {
-        *visibility = if parent.parent() == station_entity {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-
-    if buttons.just_pressed(MouseButton::Right) {
-        view.right_drag = 0.0;
-    }
-    if buttons.pressed(MouseButton::Right) {
-        view.right_drag += motion.delta.length();
-        view.yaw -= motion.delta.x * LOOK_SENSITIVITY;
-        view.pitch = (view.pitch - motion.delta.y * LOOK_SENSITIVITY).clamp(-1.5, 1.5);
-    }
-    let notches = match scroll.unit {
-        MouseScrollUnit::Line => scroll.delta.y,
-        MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
-    };
-    view.distance = (view.distance * 0.9f32.powf(notches)).clamp(4.0, 120.0);
-
-    let pressed = |codes: &[KeyCode]| codes.iter().any(|c| keys.pressed(*c));
-    let mut walk = Vec3::ZERO;
-    if pressed(&[KeyCode::KeyW, KeyCode::ArrowUp]) {
-        walk.z -= 1.0;
-    }
-    if pressed(&[KeyCode::KeyS, KeyCode::ArrowDown]) {
-        walk.z += 1.0;
-    }
-    if pressed(&[KeyCode::KeyD, KeyCode::ArrowRight]) {
-        walk.x += 1.0;
-    }
-    if pressed(&[KeyCode::KeyA, KeyCode::ArrowLeft]) {
-        walk.x -= 1.0;
-    }
-    if pressed(&[KeyCode::Space, KeyCode::KeyR]) {
-        walk.y += 1.0;
-    }
-    if pressed(&[KeyCode::ControlLeft, KeyCode::KeyC, KeyCode::KeyF]) {
-        walk.y -= 1.0;
-    }
-    // Across the floor as the view faces it, and straight up and down the station's up.
-    let flat = Quat::from_rotation_y(view.yaw) * Vec3::new(walk.x, 0.0, walk.z);
-    let step = (flat.normalize_or_zero() + Vec3::Y * walk.y) * FOCUS_SPEED * time.delta_secs();
-    view.focus += step;
-    let reach = GRID_REACH as f32 * BLOCK;
-    view.focus = view.focus.clamp(Vec3::splat(-reach), Vec3::splat(reach));
-
-    let local = Quat::from_euler(EulerRot::YXZ, view.yaw, view.pitch, 0.0);
-    camera.rotation = station.rotation * local;
-    camera.translation = station.transform_point(view.focus + local * Vec3::Z * view.distance);
-}
-
-/// Where a ray enters a box, and through which face: the distance along the ray, and the face's
-/// outward normal.
-fn ray_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<(f32, IVec3)> {
-    let mut near = f32::NEG_INFINITY;
-    let mut far = f32::INFINITY;
-    let mut normal = IVec3::ZERO;
-    for axis in 0..3 {
-        let (o, d) = (origin[axis], direction[axis]);
-        if d.abs() < 1e-8 {
-            if o < min[axis] || o > max[axis] {
-                return None;
+        let goal = IVec2::new((to.x / CELL).floor() as i32, (to.z / CELL).floor() as i32);
+        let mut came = std::collections::HashMap::new();
+        let mut queue = VecDeque::from([start]);
+        came.insert(start, start);
+        while let Some(at) = queue.pop_front() {
+            if at == goal {
+                let mut path = vec![at];
+                let mut step = at;
+                while step != start {
+                    step = came[&step];
+                    path.push(step);
+                }
+                path.reverse();
+                return path
+                    .into_iter()
+                    .map(|c| Vec3::new((c.x as f32 + 0.5) * CELL, 0.0, (c.y as f32 + 0.5) * CELL))
+                    .collect();
             }
+            for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+                let next = at + d;
+                if matches!(self.cell(next.x, next.y), Cell::Floor { .. })
+                    && !came.contains_key(&next)
+                {
+                    came.insert(next, at);
+                    queue.push_back(next);
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    fn floor_cells(&self) -> impl Iterator<Item = (i32, i32, f32)> + '_ {
+        (self.min.y..self.min.y + self.size.y).flat_map(move |z| {
+            (self.min.x..self.min.x + self.size.x).filter_map(move |x| match self.cell(x, z) {
+                Cell::Floor { ceiling } => Some((x, z, ceiling)),
+                _ => None,
+            })
+        })
+    }
+}
+
+/// Builds meshes from boxes and quads, coloured per vertex.
+#[derive(Default)]
+struct Builder {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+impl Builder {
+    fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, color: [f32; 4]) {
+        let first = self.positions.len() as u32;
+        for c in corners {
+            self.positions.push(c.to_array());
+            self.normals.push(normal.to_array());
+            self.colors.push(color);
+        }
+        self.indices
+            .extend_from_slice(&[first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+
+    /// An axis-aligned box between two corners.
+    fn cuboid(&mut self, min: Vec3, max: Vec3, color: [f32; 4]) {
+        let [x0, y0, z0] = min.to_array();
+        let [x1, y1, z1] = max.to_array();
+        let v = Vec3::new;
+        self.quad(
+            [v(x0, y1, z0), v(x0, y1, z1), v(x1, y1, z1), v(x1, y1, z0)],
+            Vec3::Y,
+            color,
+        );
+        self.quad(
+            [v(x0, y0, z0), v(x1, y0, z0), v(x1, y0, z1), v(x0, y0, z1)],
+            Vec3::NEG_Y,
+            color,
+        );
+        self.quad(
+            [v(x1, y0, z0), v(x1, y1, z0), v(x1, y1, z1), v(x1, y0, z1)],
+            Vec3::X,
+            color,
+        );
+        self.quad(
+            [v(x0, y0, z0), v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0)],
+            Vec3::NEG_X,
+            color,
+        );
+        self.quad(
+            [v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1)],
+            Vec3::Z,
+            color,
+        );
+        self.quad(
+            [v(x0, y0, z0), v(x0, y1, z0), v(x1, y1, z0), v(x1, y0, z0)],
+            Vec3::NEG_Z,
+            color,
+        );
+    }
+
+    fn build(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+const DECK: [f32; 4] = [0.16, 0.17, 0.19, 1.0];
+const DECK_ALT: [f32; 4] = [0.13, 0.14, 0.16, 1.0];
+const PAD: [f32; 4] = [0.24, 0.24, 0.22, 1.0];
+const STRIPE: [f32; 4] = [0.9, 0.62, 0.1, 1.0];
+const WALL: [f32; 4] = [0.55, 0.57, 0.6, 1.0];
+const TRIM: [f32; 4] = [0.2, 0.22, 0.26, 1.0];
+const HULL: [f32; 4] = [0.32, 0.33, 0.35, 1.0];
+const PANEL: [f32; 4] = [0.05, 0.09, 0.2, 1.0];
+
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_station(
+    mut commands: Commands,
+    session: Res<Session>,
+    time: Res<Time>,
+    deck: Res<Deck>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut focus: ResMut<Focus>,
+) {
+    let now = session.universe_time(&time);
+    let state = mmo_protocol::sol::station_state(&session.welcome.system, now);
+    let painted = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.7,
+        ..default()
+    });
+    let glowing = |materials: &mut Assets<StandardMaterial>, color: LinearRgba| {
+        materials.add(StandardMaterial {
+            base_color: color.into(),
+            unlit: true,
+            ..default()
+        })
+    };
+
+    // The deck, the walls, the beams overhead, the hull beneath.
+    let mut solid = Builder::default();
+    for (x, z, ceiling) in deck.floor_cells() {
+        let (x0, z0) = (x as f32 * CELL, z as f32 * CELL);
+        let (x1, z1) = (x0 + CELL, z0 + CELL);
+        let on_pad = (x0 + 1.0 - SHIP_AT.x).abs() < 9.0 && (z0 + 1.0 - SHIP_AT.z).abs() < 15.0;
+        let color = if on_pad {
+            let edge = (x0 + 1.0 - SHIP_AT.x).abs() > 7.0 || (z0 + 1.0 - SHIP_AT.z).abs() > 13.0;
+            if edge { STRIPE } else { PAD }
+        } else if (x + z).rem_euclid(2) == 0 {
+            DECK
+        } else {
+            DECK_ALT
+        };
+        let v = Vec3::new;
+        solid.quad(
+            [
+                v(x0, 0.0, z0),
+                v(x0, 0.0, z1),
+                v(x1, 0.0, z1),
+                v(x1, 0.0, z0),
+            ],
+            Vec3::Y,
+            color,
+        );
+        // Beneath the deck, the hull: what keeps the Sun out.
+        solid.cuboid(v(x0, -2.5, z0), v(x1, -0.02, z1), HULL);
+
+        // Walls where the deck meets the hull; a low sill where it meets the force field.
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (wx0, wx1, wz0, wz1) = match (dx, dz) {
+                (1, 0) => (x1, x1 + 0.4, z0, z1),
+                (-1, 0) => (x0 - 0.4, x0, z0, z1),
+                (0, 1) => (x0, x1, z1, z1 + 0.4),
+                _ => (x0, x1, z0 - 0.4, z0),
+            };
+            match deck.cell(x + dx, z + dz) {
+                Cell::Hull => {
+                    solid.cuboid(v(wx0, -2.5, wz0), v(wx1, ceiling, wz1), WALL);
+                    // A dark band at the foot of the wall, and one at the top.
+                    solid.cuboid(v(wx0, 0.0, wz0), v(wx1, 0.25, wz1), TRIM);
+                }
+                Cell::Field => solid.cuboid(v(wx0, -2.5, wz0), v(wx1, 0.5, wz1), TRIM),
+                Cell::Floor { .. } => {}
+            }
+        }
+        // Beams across the open ceiling, every other cell: the sky between them.
+        if z.rem_euclid(3) == 0 {
+            solid.cuboid(v(x0, ceiling, z0), v(x1, ceiling + 0.35, z0 + 0.3), TRIM);
+        }
+    }
+    let solid = meshes.add(solid.build());
+
+    // The force field across the spaceport's mouth.
+    let mut field = Builder::default();
+    field.quad(
+        [
+            Vec3::new(-20.0, 0.0, -132.0),
+            Vec3::new(32.0, 0.0, -132.0),
+            Vec3::new(32.0, 16.0, -132.0),
+            Vec3::new(-20.0, 16.0, -132.0),
+        ],
+        Vec3::Z,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    let field_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.3, 0.7, 1.0, 0.07),
+        emissive: LinearRgba::rgb(0.02, 0.06, 0.1),
+        alpha_mode: AlphaMode::Add,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+
+    // The way to the ship, marked on the deck: chevrons every cell, glowing.
+    let mut guide = Builder::default();
+    let path = deck.path(ARRIVAL, BOARDING);
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let along = (b - a).normalize_or(Vec3::NEG_Z);
+        let side = along.cross(Vec3::Y);
+        let at = a + Vec3::Y * 0.02;
+        let tip = at + along * 0.45;
+        let back = at - along * 0.15;
+        for w in [-1.0f32, 1.0] {
+            let wing = back + side * 0.4 * w;
+            guide.quad(
+                [tip, wing, wing - along * 0.18, tip - along * 0.18],
+                Vec3::Y,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+    }
+    let guide_material = materials.add(StandardMaterial {
+        base_color: LinearRgba::rgb(0.1, 0.9, 1.2).into(),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+
+    // Outside: the station's long spine across the deck, its modules, its radiators and its
+    // solar wings, out where the Sun reaches them.
+    let mut outside = Builder::default();
+    let v = Vec3::new;
+    outside.cuboid(v(-260.0, -9.0, -60.0), v(280.0, -3.0, -54.0), HULL);
+    for i in 0..9 {
+        let x = -240.0 + i as f32 * 60.0;
+        if (-30.0..40.0).contains(&x) {
             continue;
         }
-        let (mut t1, mut t2) = ((min[axis] - o) / d, (max[axis] - o) / d);
-        if t1 > t2 {
-            std::mem::swap(&mut t1, &mut t2);
-        }
-        if t1 > near {
-            near = t1;
-            normal = IVec3::ZERO;
-            normal[axis] = if d > 0.0 { -1 } else { 1 };
-        }
-        far = far.min(t2);
-        if near > far {
-            return None;
-        }
+        outside.cuboid(v(x, -12.0, -66.0), v(x + 26.0, 2.0, -48.0), WALL);
     }
-    (far >= 0.0 && near >= 0.0).then_some((near, normal))
-}
+    for side in [-1.0f32, 1.0] {
+        let x = if side < 0.0 { -300.0 } else { 300.0 };
+        outside.cuboid(v(x - 20.0, -6.5, -200.0), v(x + 20.0, -5.5, 90.0), PANEL);
+    }
+    outside.cuboid(v(-6.0, -40.0, -64.0), v(14.0, -2.5, -44.0), HULL);
 
-/// The block under the cursor: where a new block would go, against the face pointed at, and
-/// which block a right click would take off. A ghost shows the first.
-#[allow(clippy::too_many_arguments)]
-fn aim_block(
-    mut commands: Commands,
-    piloting: Res<Piloting>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    stations: Query<(&Station, &GlobalTransform)>,
-    assets: Res<StationAssets>,
-    mut aim: ResMut<Aim>,
-    mut ghosts: Query<(Entity, &mut Transform, &ChildOf), With<Ghost>>,
-) {
-    let Piloting::Building(station_entity) = *piloting else {
-        *aim = Aim::default();
-        return;
-    };
-    let found = (|| {
-        let cursor = windows.single().ok()?.cursor_position()?;
-        let (camera, camera_transform) = camera.single().ok()?;
-        let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
-        let (station, transform) = stations.get(station_entity).ok()?;
-        let to_local = transform.affine().inverse();
-        let origin = to_local.transform_point3(ray.origin);
-        let direction = to_local.transform_vector3(*ray.direction).normalize();
-        let half = Vec3::splat(BLOCK / 2.0);
-        station
-            .cells
-            .iter()
-            .filter_map(|cell| {
-                let center = cell.as_vec3() * BLOCK;
-                ray_box(origin, direction, center - half, center + half)
-                    .map(|(t, normal)| (t, *cell, normal))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-    })();
-    *aim = match found {
-        Some((_, cell, normal)) => Aim {
-            place: Some(cell + normal),
-            remove: (cell != IVec3::ZERO).then_some(cell),
-        },
-        None => Aim::default(),
-    };
+    let station = commands
+        .spawn((
+            InGame,
+            Station,
+            Rails::Station,
+            WorldPos(dvec(state.position)),
+            WorldVel(dvec(state.velocity)),
+            Transform::from_rotation(facing_away_from(dvec(state.position))),
+            Visibility::default(),
+        ))
+        .id();
+    focus.0 = Some(station);
+    commands.entity(station).with_children(|aboard| {
+        aboard.spawn((Mesh3d(solid), MeshMaterial3d(painted.clone())));
+        aboard.spawn((
+            Mesh3d(meshes.add(outside.build())),
+            MeshMaterial3d(painted.clone()),
+        ));
+        aboard.spawn((
+            Mesh3d(meshes.add(field.build())),
+            MeshMaterial3d(field_material),
+        ));
+        aboard.spawn((
+            Mesh3d(meshes.add(guide.build())),
+            MeshMaterial3d(guide_material),
+        ));
+        spawn_ship(aboard, &mut meshes, &mut materials, painted.clone());
 
-    match (aim.place, ghosts.single_mut()) {
-        (Some(cell), Ok((_, mut transform, parent))) if parent.parent() == station_entity => {
-            transform.translation = cell.as_vec3() * BLOCK;
-        }
-        (Some(cell), ghost) => {
-            if let Ok((entity, _, _)) = ghost {
-                commands.entity(entity).despawn();
-            }
-            commands.entity(station_entity).with_child((
-                Ghost,
-                Mesh3d(assets.core.clone()),
-                MeshMaterial3d(assets.ghost.clone()),
-                Transform::from_translation(cell.as_vec3() * BLOCK),
+        // The boarding point: a ring of light at the foot of the ramp.
+        aboard.spawn((
+            Mesh3d(meshes.add(Torus::new(1.1, 1.3).mesh().major_resolution(48))),
+            MeshMaterial3d(glowing(&mut materials, LinearRgba::rgb(0.3, 2.5, 0.8))),
+            Transform::from_translation(BOARDING + Vec3::Y * 0.03)
+                .with_scale(Vec3::new(1.0, 0.05, 1.0)),
+        ));
+
+        // Lights: in every room, and along the corridors.
+        let lamps = [
+            (v(5.0, 3.5, 4.0), 1.0),
+            (v(6.0, 3.5, -8.0), 1.0),
+            (v(6.0, 3.5, -18.0), 1.0),
+            (v(2.0, 6.0, -36.0), 1.6),
+            (v(14.0, 6.0, -36.0), 1.6),
+            (v(6.0, 3.5, -56.0), 1.0),
+            (v(6.0, 3.5, -70.0), 1.0),
+            (v(-8.0, 13.0, -95.0), 3.0),
+            (v(20.0, 13.0, -95.0), 3.0),
+            (v(-8.0, 13.0, -122.0), 3.0),
+            (v(20.0, 13.0, -122.0), 3.0),
+        ];
+        for (at, strength) in lamps {
+            aboard.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.92, 0.8),
+                    intensity: 250_000.0 * strength,
+                    range: 30.0 * strength,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(at),
             ));
         }
-        (None, Ok((entity, _, _))) => commands.entity(entity).despawn(),
-        (None, Err(_)) => {}
-    }
+    });
 }
 
-/// Left click places a block where the ghost is; a right click (not a drag) takes the pointed
-/// block off. The core stays.
-#[allow(clippy::too_many_arguments)]
-fn place_and_remove(
-    mut commands: Commands,
-    piloting: Res<Piloting>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    view: Option<Res<BuildView>>,
-    aim: Res<Aim>,
-    assets: Res<StationAssets>,
-    connection: Option<Res<Connection>>,
-    mut stations: Query<(&mut Station, &Children)>,
-    blocks: Query<&BlockCell>,
+/// The player's ship, built from simple shapes: a fuselage, a cockpit, two swept wings, two
+/// engines glowing at the back, a ramp down to the deck.
+fn spawn_ship(
+    aboard: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    painted: Handle<StandardMaterial>,
 ) {
-    let (Piloting::Building(station_entity), Some(view)) = (*piloting, view) else {
-        return;
-    };
-    let Ok((mut station, children)) = stations.get_mut(station_entity) else {
-        return;
-    };
-    let reach = GRID_REACH;
-    if buttons.just_pressed(MouseButton::Left)
-        && let Some(cell) = aim.place
-        && cell.abs().max_element() <= reach
-        && !station.cells.contains(&cell)
-        && station.cells.len() < MAX_STATION_BLOCKS
-    {
-        station.cells.insert(cell);
-        commands
-            .entity(station_entity)
-            .with_child(block_bundle(&assets, cell));
-        if let Some(connection) = &connection {
-            connection.send(ClientMessage::PlaceBlock {
-                station: station.id,
-                cell: cell.to_array(),
-            });
-        }
+    let mut hull = Builder::default();
+    let white = [0.82, 0.84, 0.86, 1.0];
+    let grey = [0.35, 0.37, 0.4, 1.0];
+    let orange = [0.95, 0.45, 0.1, 1.0];
+    let v = Vec3::new;
+    // Fuselage, nose to tail along -z to +z around the ship's centre.
+    hull.cuboid(v(-2.2, 2.0, -9.0), v(2.2, 5.2, 9.0), white);
+    hull.cuboid(v(-1.6, 2.4, -12.0), v(1.6, 4.6, -9.0), white);
+    hull.cuboid(v(-2.25, 4.0, -9.0), v(2.25, 4.3, 9.0), orange);
+    // Wings.
+    hull.cuboid(v(-9.0, 2.6, 0.0), v(-2.2, 3.1, 7.0), grey);
+    hull.cuboid(v(2.2, 2.6, 0.0), v(9.0, 3.1, 7.0), grey);
+    hull.cuboid(v(-9.5, 2.4, 4.0), v(-8.6, 5.0, 7.5), orange);
+    hull.cuboid(v(8.6, 2.4, 4.0), v(9.5, 5.0, 7.5), orange);
+    // Engines.
+    hull.cuboid(v(-3.6, 2.2, 6.0), v(-2.2, 4.2, 11.0), grey);
+    hull.cuboid(v(2.2, 2.2, 6.0), v(3.6, 4.2, 11.0), grey);
+    // Legs.
+    for (x, z) in [(-1.6, -6.0), (1.6, -6.0), (-1.6, 6.0), (1.6, 6.0)] {
+        hull.cuboid(v(x - 0.25, 0.0, z - 0.25), v(x + 0.25, 2.0, z + 0.25), grey);
     }
-    if buttons.just_released(MouseButton::Right)
-        && view.right_drag < CLICK_SLOP
-        && let Some(cell) = aim.remove
-        && station.cells.remove(&cell)
-    {
-        for child in children.iter() {
-            if blocks.get(child).is_ok_and(|b| b.0 == cell) {
-                commands.entity(child).despawn();
+    // The ramp from the tail down to the deck, toward the boarding point.
+    let first = hull.positions.len();
+    hull.cuboid(v(-1.2, 0.0, 9.0), v(1.2, 0.25, 15.0), grey);
+    for p in &mut hull.positions[first..] {
+        // Sloped: high at the hatch, at deck level at its foot.
+        let t = ((p[2] - 9.0) / 6.0).clamp(0.0, 1.0);
+        p[1] += 2.0 * (1.0 - t);
+    }
+    let ship = SHIP_AT;
+    aboard
+        .spawn((Transform::from_translation(ship), Visibility::default()))
+        .with_children(|ship| {
+            ship.spawn((Mesh3d(meshes.add(hull.build())), MeshMaterial3d(painted)));
+            // The cockpit's canopy.
+            ship.spawn((
+                Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(24, 12))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.05, 0.12, 0.2),
+                    perceptual_roughness: 0.1,
+                    reflectance: 0.8,
+                    ..default()
+                })),
+                Transform::from_xyz(0.0, 5.0, -7.0).with_scale(Vec3::new(1.6, 0.9, 3.0)),
+            ));
+            // The engines' glow.
+            for x in [-2.9f32, 2.9] {
+                ship.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.7, 0.1).mesh().resolution(24))),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: LinearRgba::rgb(0.4, 1.2, 3.0).into(),
+                        unlit: true,
+                        ..default()
+                    })),
+                    Transform::from_xyz(x, 3.2, 11.05)
+                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                ));
             }
-        }
-        if let Some(connection) = &connection {
-            connection.send(ClientMessage::RemoveBlock {
-                station: station.id,
-                cell: cell.to_array(),
-            });
-        }
+        });
+}
+
+/// The station's turning: its up (the deck's normal) points away from the Sun, so the deck is
+/// always on the night side; its -z (toward the spaceport) points as near the ecliptic's north as
+/// that allows.
+pub fn facing_away_from(position: DVec3) -> Quat {
+    let up = position.normalize_or(DVec3::X).as_vec3();
+    let north = Vec3::Y;
+    let forward = (north - up * north.dot(up)).normalize_or(up.any_orthonormal_vector());
+    Transform::default().looking_to(forward, up).rotation
+}
+
+fn turn_from_sun(mut stations: Query<(&WorldPos, &mut Transform), With<Station>>) {
+    for (position, mut transform) in &mut stations {
+        transform.rotation = facing_away_from(position.0);
     }
 }
 
@@ -928,14 +564,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_ray_enters_a_box_through_the_face_it_meets() {
-        let (min, max) = (Vec3::splat(-1.0), Vec3::splat(1.0));
-        let (t, normal) = ray_box(Vec3::new(0.0, 0.0, 5.0), Vec3::NEG_Z, min, max).unwrap();
-        assert!((t - 4.0).abs() < 1e-5);
-        assert_eq!(normal, IVec3::Z);
-        let (_, normal) = ray_box(Vec3::new(-5.0, 0.2, 0.1), Vec3::X, min, max).unwrap();
-        assert_eq!(normal, IVec3::NEG_X);
-        assert!(ray_box(Vec3::new(0.0, 3.0, 5.0), Vec3::NEG_Z, min, max).is_none());
-        assert!(ray_box(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, min, max).is_none());
+    fn the_ship_can_be_reached_from_the_arrival_point_quickly() {
+        let deck = Deck::layout();
+        assert!(deck.walkable(ARRIVAL.x, ARRIVAL.z, 0.35));
+        assert!(deck.walkable(BOARDING.x, BOARDING.z, 0.35));
+        let path = deck.path(ARRIVAL, BOARDING);
+        assert!(!path.is_empty());
+        let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+        // Under two minutes at a walk (a little over 1.4 m/s), well under at a run.
+        assert!(length < 150.0, "{length} m");
+        assert!(length / 1.4 < 120.0);
+    }
+
+    #[test]
+    fn walls_and_the_ship_stop_a_walker() {
+        let deck = Deck::layout();
+        // Through the wall beside the arrival point, into the hull.
+        assert!(!deck.walkable(-1.0, 5.0, 0.35));
+        // Into the force field's open space.
+        assert!(!deck.walkable(6.0, -133.0, 0.35));
+        // Into the ship's body.
+        assert!(!deck.walkable(SHIP_AT.x, SHIP_AT.z, 0.35));
+    }
+
+    #[test]
+    fn the_deck_faces_away_from_the_sun() {
+        let at = DVec3::new(1.5e11, 7.0e8, -3.0e10);
+        let turn = facing_away_from(at);
+        let up = turn * Vec3::Y;
+        assert!(up.dot(at.normalize().as_vec3()) > 0.999);
     }
 }

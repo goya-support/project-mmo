@@ -10,7 +10,6 @@ use mmo_protocol::terrain::Terrain;
 use mmo_protocol::{Planet, PlanetKind};
 
 use crate::atmosphere::Atmospheres;
-use crate::navigation::Clickable;
 use crate::space::{Gravity, Rails, Step, WorldPos, WorldVel, dvec};
 use crate::terrain::Ground;
 use crate::{InGame, Screen, Session};
@@ -29,7 +28,7 @@ impl Plugin for SystemPlugin {
             .add_systems(
                 PostUpdate,
                 aim_starlight
-                    .after(crate::probe::follow)
+                    .after(crate::player::follow_camera)
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_state(Screen::Playing)),
             );
@@ -41,6 +40,7 @@ pub struct Star;
 
 /// A planet: its description, and its index in the system.
 #[derive(Component)]
+#[allow(dead_code)] // The index: for the ship's flight, next.
 pub struct PlanetBody(pub Planet, pub usize);
 
 #[derive(Component)]
@@ -76,7 +76,7 @@ pub fn spawn_system(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut atmospheres: Atmospheres,
 ) {
-    let system = &session.welcome.home;
+    let system = &session.welcome.system;
     let now = session.universe_time(&time);
     let star_color = rgb(system.star.color);
     let star_radius = system.star.radius as f32;
@@ -90,10 +90,6 @@ pub fn spawn_system(
             Gravity {
                 mu: system.star.mu(),
                 radius: system.star.radius,
-            },
-            Clickable {
-                name: system.name.clone(),
-                radius: star_radius,
             },
             WorldPos(DVec3::ZERO),
             WorldVel(DVec3::ZERO),
@@ -145,10 +141,6 @@ pub fn spawn_system(
         let mut body = commands.spawn((
             InGame,
             PlanetBody(planet.clone(), index),
-            Clickable {
-                name: planet.name.clone(),
-                radius,
-            },
             Gravity {
                 mu: planet.mu(),
                 radius: planet.radius,

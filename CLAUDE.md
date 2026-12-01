@@ -1,43 +1,48 @@
 # Project MMO
 
-A "Minecraft in space": a block-building space sandbox inspired by Avorion and StarMade,
-multiplayer, with one server per galaxy. Rust everywhere it fits: a Bevy 0.19 client, a tokio
-server and a shared protocol crate. The details live in `docs/` (start at `docs/README.md`).
+A space MMO in our own universe, a "small Star Citizen" or "small EVE Online": real sizes, real
+distances, real gravity, the cosmos to be generated as in No Man's Sky. The player is a person,
+an explorer leaving Everlasting Encounter, humanity's first giant station, to look for a way out
+of the Big Rip. Multiplayer, one server per galaxy. Rust everywhere it fits: a Bevy 0.19 client, a
+tokio server and a shared protocol crate. The details live in `docs/` (start at `docs/README.md`).
+The project will be renamed (probably "Big Rip").
 
 ## Standing decisions (from the user)
 
-- 2026-11-25: The player starts as a probe (a futuristic Voyager), sent from very far away, which
-  wakes up in a home system of its own to plant its life payload on a viable world. That system is
-  the tutorial and the base. The distance to other players is what protects new players.
-- 2026-11-25: The goal is a "false goal". Delivering the payload (about 10 h) is the official end,
-  but it is optional. The real game is the sandbox: ship building as in Avorion, and dynamic blocks
-  as in StarMade (push, pull, signals, logic).
-- 2026-11-25: The probe is not realistic. It is three nested parts: outside, the structure (frame
-  and thrusters); inside it, the thinking core; at the core's center, the payload. The whole is not
-  a sphere: it looks pulled backwards (a drop, round at the nose, drawn out to the tail).
-- 2026-11-30: The structure must not look like a cage.
-- 2026-12-01: The probe's design was redone from scratch, keeping the three components: a faceted,
-  crystal-cut comet (prow, needle tail with drive halos, crescent wings, fins; a gem core with
-  orbiting shards; the seed payload at its heart).
-- 2026-11-30: Moving the core must be intuitive, up and down above all: it moves along the view.
-- 2026-11-25: The player can switch to core mode: the core detaches and is flown alone, with a
-  different, simpler navigation, used among other things for building.
-- 2026-11-30: No manual flight in space: the player right-clicks something clickable (a body in
-  space) and picks "Move to". Manual movement is only for the detached core, locally around the
-  structure, and an arrow must always show where the structure is.
-- 2026-11-30: Gameplay trial: the player can build a "station core", which takes a while, with
-  stylized lasers. Interacting with it opens the station's building mode.
+- 2026-12-01: The pivot. A "small Star Citizen" or "small EVE Online", a big game designed by the
+  user and built by Claude. The probe and all its lore are dropped completely; the player is a
+  person (third-person view). The probe-era decisions (probe, payload, home systems, core mode,
+  no manual flight, no up) no longer hold; see git history before v0.4.0 for them.
+- 2026-12-01: The lore. The Big Rip has been proven, beyond appeal, to be right, inevitable and
+  near: everything will be torn apart. The year is 2144. The player is one of the explorers,
+  investigators and scientists sent on open-ended missions to look anywhere in the cosmos, to the
+  far end of everything if need be, for solutions nobody can find. The character was trained, but
+  is above all extremely gifted; they joined the station three months ago and must now leave for
+  good. "Big Rip" is probably the game's name.
+- 2026-12-01: Every player first arrives at the same place: Everlasting Encounter (French:
+  Éternelle Rencontre), humanity's first giant station, this far out, at the Sun–Earth L2 point
+  where JWST flew; the arrival and departure point, for a long time to come, of every explorer.
+  It has gravity: nobody floats at the start.
+- 2026-12-01: Aboard, it is "night": the deck looks out at the Milky Way, from a real sky map
+  (CC0 or free), always oriented as the real sky is.
+- 2026-12-01: The player can move at once on arrival. A message, "Rejoignez votre vaisseau sur le
+  spatioport", fades out quickly; a quest is added to the journal, with a very discreet "Une quête
+  a été ajoutée" by the journal's button. Clear directions lead to the ship in under two minutes
+  of walking or running.
+- 2026-12-01: Classic controls (ZQSD etc.). The ship's control comes next.
+- 2026-12-01: Graphics stay basic for now; making the game beautiful comes in later increments.
+  Test assets are CC0 (or free, credited in `crates/client/assets/CREDITS.md`).
+- 2026-12-01: "Ultra ambitious": real sizes, real distances, realistic gravity, procedural
+  generation like No Man's Sky to come. Speeds are cheated (fast) in the first iterations; warp
+  travel and the rest come later. As the universe is shared there is no time warp: one universe
+  clock (see `docs/roadmap.md`).
 - 2026-11-30: Tests run discreetly: a capture's window opens off-screen and without the focus.
-- 2026-11-25: The player must never be able to tell where up is, except in the building mode to come.
-  Core mode takes the structure's up as its reference.
-- 2026-12-01: "Ultra ambitious", close to No Man's Sky: realistic gravity (orbits around bodies)
-  and realistic sizes. As the universe is shared there is no time warp: real Newtonian gravity
-  near bodies, a non-Newtonian drive between them, one universe clock (see `docs/roadmap.md`).
 - 2026-11-25: Whatever can sensibly be written in Rust is written in Rust.
 - 2026-11-25: One server instance is one galaxy. Galaxies will be linked, so a player must be able
   to move from one server to another.
-- 2026-11-25: The game must be playable with `./scripts/run-release.ps1`, or `./scripts/run-release.sh` on
-  Linux (it builds, starts a local server and opens the game).
+- 2026-11-25: The game must be playable with `./scripts/run-release.ps1`, or
+  `./scripts/run-release.sh` on Linux (it builds, starts a local server and opens the game).
+- The user writes in French; the game's texts are in French.
 
 ## Status
 
@@ -58,5 +63,13 @@ orbits, a floating origin. Old saves are set aside. v0.3.0: planets you can appr
 phase 2): ground from each planet's seed on a cube-sphere, streamed in chunks with levels of
 detail, seas, biomes and snow on the viable world; atmospheres drawn by a shader; "Go into low
 orbit around", 15 km above the highest ground; the probe collides with the relief.
+v0.4.0: the pivot. The probe and its lore are gone; the player is a person aboard Everlasting
+Encounter (Éternelle Rencontre in French), the station at the Sun–Earth L2 point, in our real solar
+system (the Sun and eight planets on their J2000 orbits, the universe clock starting in 2144). A
+third-person character (a CC0 test model) walks and runs on the deck under artificial gravity,
+ZQSD; the deck faces away from the Sun, under the real Milky Way (NASA's star map, oriented
+exactly); on arrival a brief message and a journal quest lead along glowing chevrons to the
+player's ship on the spaceport, about 100 m away; the server keeps where each player stands and
+the quests they have done.
 
-Next: the user's pivot (character in a future ISS, the project renamed), after they test v0.3.0.
+Next: the ship's control (the user's next step); the project's name (probably "Big Rip").

@@ -6,13 +6,14 @@
 
 pub mod orbit;
 pub mod procgen;
+pub mod sol;
 pub mod terrain;
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -20,7 +21,7 @@ pub const DEFAULT_PORT: u16 = 7777;
 pub const MIN_NAME_CHARS: usize = 3;
 pub const MAX_NAME_CHARS: usize = 24;
 
-/// A name a probe may carry: letters, digits, `-` and `_`, within the length bounds.
+/// A name a player may carry: letters, digits, `-` and `_`, within the length bounds.
 pub fn is_valid_name(name: &str) -> bool {
     let count = name.chars().count();
     (MIN_NAME_CHARS..=MAX_NAME_CHARS).contains(&count)
@@ -39,63 +40,29 @@ pub type Quat = [f32; 4];
 pub enum ClientMessage {
     /// The first message of every connection.
     Hello { protocol: u32, name: String },
-    /// Where the player's probe is, a few times a second: its state around the star (metres,
-    /// metres per second), at universe time `time`.
-    ProbeState {
-        state: State,
-        time: f64,
-        rotation: Quat,
-    },
-    /// The player saw the arrival sequence through: it is not played again.
-    IntroSeen,
-    /// A station core finished building. The client picks the id, unique among its stations.
-    StationBuilt {
-        id: u64,
-        orbit: StationOrbit,
-        rotation: Quat,
-    },
-    /// A block added to a station, at a cell of its grid.
-    PlaceBlock { station: u64, cell: Cell },
-    /// A block taken off a station. The core's own cell cannot be.
-    RemoveBlock { station: u64, cell: Cell },
+    /// Where the player stands aboard the station, about once a second while they move.
+    Moved { place: Place },
+    /// A quest of the journal done, by its id.
+    QuestDone { quest: String },
 }
 
-/// A cell of a station's grid, in blocks from the core at `[0, 0, 0]`.
-pub type Cell = [i32; 3];
-
-/// The most blocks a station may have, its core included.
-pub const MAX_STATION_BLOCKS: usize = 4096;
-
-/// Where a station goes: on an orbit of its own around a planet (by index) or the star (`None`),
-/// given by its state relative to that body at universe time `epoch`. Stations are "on rails":
-/// the same orbit, computed the same way, on every machine.
+/// Where a player stands aboard Everlasting Encounter: metres in the station's own frame (its deck at y = 0, its
+/// up along +y), and which way they face (radians about the station's up).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct StationOrbit {
-    pub parent: Option<usize>,
-    pub state: State,
-    pub epoch: f64,
-}
-
-/// A station: a core on its orbit in the player's home system, and the blocks built around it.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Station {
-    pub id: u64,
-    pub orbit: StationOrbit,
-    pub rotation: Quat,
-    /// Every block but the core.
-    #[serde(default)]
-    pub blocks: Vec<Cell>,
+pub struct Place {
+    pub position: [f32; 3],
+    pub heading: f32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
-    /// The handshake succeeded: who the player is in this galaxy and where they wake up.
+    /// The handshake succeeded: who the player is, and where they are.
     Welcome(Box<Welcome>),
     /// The handshake failed; the server closes the connection after it.
     Rejected { reason: String },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
-    /// them by `ticket`. Not sent yet in v0.1 (see docs/galaxies.md).
+    /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
         address: String,
         galaxy_id: String,
@@ -107,21 +74,17 @@ pub enum ServerMessage {
 pub struct Welcome {
     pub player_id: u64,
     pub galaxy: GalaxyInfo,
-    /// The player's home system: theirs alone, far from anyone else's.
-    pub home: StarSystem,
+    /// The star system the player is in: the solar system, for everyone, for now.
+    pub system: StarSystem,
     /// The universe clock, in seconds: planets are where their orbits put them at this time.
     pub universe_time: f64,
-    /// Where the probe was last known: its state around the star at universe time `probe_time`.
-    pub probe_state: State,
-    pub probe_time: f64,
-    pub probe_rotation: Quat,
-    /// True until the player has seen the arrival sequence once.
-    pub first_arrival: bool,
-    /// How many probes this galaxy has woken so far.
-    pub probes_in_galaxy: u64,
-    /// The stations the player has built.
-    #[serde(default)]
-    pub stations: Vec<Station>,
+    /// Where the player last stood aboard Everlasting Encounter; none on their first arrival (they start at the
+    /// station's arrival point).
+    pub place: Option<Place>,
+    /// The quests the player has already done.
+    pub quests_done: Vec<String>,
+    /// How many people have come aboard so far.
+    pub players: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -252,32 +215,13 @@ impl StarSystem {
             }
         }
     }
-
-    /// Where a station is around the star at `time`.
-    pub fn station_state(&self, station: &StationOrbit, time: f64) -> State {
-        let (mu, parent) = match station.parent {
-            Some(i) => (self.planets[i].mu(), self.planet_state(i, time)),
-            None => (
-                self.star.mu(),
-                State {
-                    position: [0.0; 3],
-                    velocity: [0.0; 3],
-                },
-            ),
-        };
-        let relative = orbit::propagate(&station.state, mu, time - station.epoch);
-        State {
-            position: orbit::add(relative.position, parent.position),
-            velocity: orbit::add(relative.velocity, parent.velocity),
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanetKind {
     Molten,
     Rocky,
-    /// The one world of a home system where the payload can take root.
+    /// A world with seas and life: the Earth, and others like it.
     Viable,
     Ice,
     GasGiant,
@@ -288,7 +232,7 @@ impl PlanetKind {
         match self {
             PlanetKind::Molten => "molten",
             PlanetKind::Rocky => "rocky",
-            PlanetKind::Viable => "viable?",
+            PlanetKind::Viable => "living",
             PlanetKind::Ice => "ice",
             PlanetKind::GasGiant => "gas giant",
         }

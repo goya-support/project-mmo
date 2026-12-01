@@ -1,34 +1,34 @@
-//! The galaxy's state: its clock, who has woken up here, which home system is whose, where each
-//! probe is, and the stations they built.
+//! The galaxy's state: its clock, and the players who have come aboard: where each stands on
+//! Everlasting Encounter and which quests they have done.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use mmo_protocol::orbit::State;
-use mmo_protocol::procgen::{arrival_state, galaxy_info, home_system};
-use mmo_protocol::{Cell, GalaxyInfo, MAX_STATION_BLOCKS, Quat, Station, StationOrbit, Welcome};
+use mmo_protocol::procgen::galaxy_info;
+use mmo_protocol::sol::sol;
+use mmo_protocol::{GalaxyInfo, Place, Welcome};
 use serde::{Deserialize, Serialize};
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
-/// over (v0.2.0 moved everything to real scale, and nothing saved before fits).
-const FORMAT: u32 = 3;
+/// over (v0.4.0 left the probe behind for people aboard Everlasting Encounter).
+const FORMAT: u32 = 4;
+
+/// The longest quest id kept, and the most quests one player can have done.
+const MAX_QUEST_ID: usize = 64;
+const MAX_QUESTS: usize = 256;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct ProbeRecord {
+pub struct PlayerRecord {
     pub player_id: u64,
-    pub home_index: u64,
-    /// The probe's state around its star, at universe time `time`.
-    pub state: State,
-    pub time: f64,
-    pub rotation: Quat,
-    pub intro_seen: bool,
+    /// Where they last stood; none until they first move.
+    pub place: Option<Place>,
     #[serde(default)]
-    pub stations: Vec<Station>,
+    pub quests_done: Vec<String>,
 }
 
-/// What is written to disk. The systems themselves are not: the seed gives them back.
+/// What is written to disk. The solar system is not: it is the same for everyone.
 #[derive(Serialize, Deserialize, Debug)]
 struct Saved {
     #[serde(default)]
@@ -37,16 +37,14 @@ struct Saved {
     seed: u64,
     /// When the universe clock read zero, in seconds since 1970.
     epoch: f64,
-    next_home: u64,
-    probes: BTreeMap<String, ProbeRecord>,
+    players: BTreeMap<String, PlayerRecord>,
 }
 
 pub struct Galaxy {
     pub info: GalaxyInfo,
     path: PathBuf,
     epoch: f64,
-    next_home: u64,
-    probes: BTreeMap<String, ProbeRecord>,
+    players: BTreeMap<String, PlayerRecord>,
     dirty: bool,
 }
 
@@ -69,8 +67,7 @@ impl Galaxy {
                         info: galaxy_info(&saved.id, saved.seed),
                         path,
                         epoch: saved.epoch,
-                        next_home: saved.next_home,
-                        probes: saved.probes,
+                        players: saved.players,
                         dirty: false,
                     });
                 }
@@ -89,14 +86,13 @@ impl Galaxy {
             info: galaxy_info(id, seed),
             path,
             epoch: now(),
-            next_home: 0,
-            probes: BTreeMap::new(),
+            players: BTreeMap::new(),
             dirty: true,
         })
     }
 
-    pub fn probe_count(&self) -> usize {
-        self.probes.len()
+    pub fn player_count(&self) -> usize {
+        self.players.len()
     }
 
     /// The universe clock: seconds since the galaxy was created.
@@ -104,114 +100,51 @@ impl Galaxy {
         now() - self.epoch
     }
 
-    /// A probe connects: a known one finds its system and its orbit again, a new one gets the
-    /// next free home system and wakes up on an orbit near its viable world.
+    /// A player connects: a known one finds where they stood, a new one is registered and will
+    /// start at the station's arrival point.
     pub fn arrive(&mut self, name: &str) -> Welcome {
-        let time = self.time();
-        if !self.probes.contains_key(name) {
-            let home_index = self.next_home;
-            self.next_home += 1;
-            let home = home_system(self.info.seed, home_index);
-            let record = ProbeRecord {
-                player_id: home_index + 1,
-                home_index,
-                state: arrival_state(&home, time),
-                time,
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                intro_seen: false,
-                stations: Vec::new(),
+        if !self.players.contains_key(name) {
+            let record = PlayerRecord {
+                player_id: self.players.len() as u64 + 1,
+                place: None,
+                quests_done: Vec::new(),
             };
-            self.probes.insert(name.to_string(), record);
+            self.players.insert(name.to_string(), record);
             self.dirty = true;
         }
-        let record = &self.probes[name];
+        let record = &self.players[name];
         Welcome {
             player_id: record.player_id,
             galaxy: self.info.clone(),
-            home: home_system(self.info.seed, record.home_index),
-            universe_time: time,
-            probe_state: record.state,
-            probe_time: record.time,
-            probe_rotation: record.rotation,
-            first_arrival: !record.intro_seen,
-            probes_in_galaxy: self.probes.len() as u64,
-            stations: record.stations.clone(),
+            system: sol(),
+            universe_time: self.time(),
+            place: record.place,
+            quests_done: record.quests_done.clone(),
+            players: self.players.len() as u64,
         }
     }
 
-    pub fn moved(&mut self, name: &str, state: State, time: f64, rotation: Quat) {
-        let finite = state
+    /// Where a player stands now. Nonsense (not a number, or far off the station) is ignored.
+    pub fn moved(&mut self, name: &str, place: Place) {
+        let sane = place
             .position
             .iter()
-            .chain(&state.velocity)
-            .chain(std::iter::once(&time))
-            .all(|v| v.is_finite())
-            && rotation.iter().all(|v| v.is_finite());
-        if let (Some(record), true) = (self.probes.get_mut(name), finite) {
-            record.state = state;
-            record.time = time;
-            record.rotation = rotation;
+            .chain(std::iter::once(&place.heading))
+            .all(|v| v.is_finite() && v.abs() < 10_000.0);
+        if let (Some(record), true) = (self.players.get_mut(name), sane) {
+            record.place = Some(place);
             self.dirty = true;
         }
     }
 
-    /// A station core built by `name`. A second report of the same id is ignored.
-    pub fn station_built(&mut self, name: &str, id: u64, orbit: StationOrbit, rotation: Quat) {
-        let finite = orbit
-            .state
-            .position
-            .iter()
-            .chain(&orbit.state.velocity)
-            .chain(std::iter::once(&orbit.epoch))
-            .all(|v| v.is_finite())
-            && rotation.iter().all(|v| v.is_finite());
-        if let (Some(record), true) = (self.probes.get_mut(name), finite)
-            && !record.stations.iter().any(|s| s.id == id)
+    pub fn quest_done(&mut self, name: &str, quest: &str) {
+        if let Some(record) = self.players.get_mut(name)
+            && !quest.is_empty()
+            && quest.len() <= MAX_QUEST_ID
+            && record.quests_done.len() < MAX_QUESTS
+            && !record.quests_done.iter().any(|q| q == quest)
         {
-            record.stations.push(Station {
-                id,
-                orbit,
-                rotation,
-                blocks: Vec::new(),
-            });
-            self.dirty = true;
-        }
-    }
-
-    /// A block placed on one of `name`'s stations: not on the core, not twice, not past the
-    /// limit.
-    pub fn place_block(&mut self, name: &str, station: u64, cell: Cell) {
-        if let Some(station) = self.station_mut(name, station)
-            && cell != [0, 0, 0]
-            && !station.blocks.contains(&cell)
-            && station.blocks.len() + 1 < MAX_STATION_BLOCKS
-        {
-            station.blocks.push(cell);
-            self.dirty = true;
-        }
-    }
-
-    pub fn remove_block(&mut self, name: &str, station: u64, cell: Cell) {
-        if let Some(station) = self.station_mut(name, station) {
-            let before = station.blocks.len();
-            station.blocks.retain(|c| *c != cell);
-            if station.blocks.len() != before {
-                self.dirty = true;
-            }
-        }
-    }
-
-    fn station_mut(&mut self, name: &str, id: u64) -> Option<&mut Station> {
-        self.probes
-            .get_mut(name)?
-            .stations
-            .iter_mut()
-            .find(|s| s.id == id)
-    }
-
-    pub fn intro_seen(&mut self, name: &str) {
-        if let Some(record) = self.probes.get_mut(name) {
-            record.intro_seen = true;
+            record.quests_done.push(quest.to_string());
             self.dirty = true;
         }
     }
@@ -226,8 +159,7 @@ impl Galaxy {
             id: self.info.id.clone(),
             seed: self.info.seed,
             epoch: self.epoch,
-            next_home: self.next_home,
-            probes: self.probes.clone(),
+            players: self.players.clone(),
         };
         // Written aside, then moved over the old file: a crash mid-write loses nothing.
         let temporary = self.path.with_extension("json.tmp");
@@ -247,27 +179,35 @@ mod tests {
     }
 
     #[test]
-    fn each_probe_gets_its_own_home_and_keeps_it() {
+    fn a_player_keeps_where_they_stood_and_their_quests() {
         let dir = temp("galaxy-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 9).unwrap();
         let a = galaxy.arrive("Alpha");
         let b = galaxy.arrive("Beta");
-        assert_ne!(a.home.index, b.home.index);
-        assert!(a.first_arrival);
-        galaxy.intro_seen("Alpha");
-        let state = State {
-            position: [1.0e11, 2.0, 3.0],
-            velocity: [0.0, 0.0, -3.0e4],
+        assert_ne!(a.player_id, b.player_id);
+        assert!(a.place.is_none());
+        assert_eq!(a.system.planets[2].name, "Earth");
+        let place = Place {
+            position: [3.0, 0.0, -40.0],
+            heading: 1.5,
         };
-        galaxy.moved("Alpha", state, 42.0, [0.0, 0.0, 0.0, 1.0]);
+        galaxy.moved("Alpha", place);
+        galaxy.moved(
+            "Alpha",
+            Place {
+                position: [f32::NAN, 0.0, 0.0],
+                heading: 0.0,
+            },
+        );
+        galaxy.quest_done("Alpha", "reach-ship");
+        galaxy.quest_done("Alpha", "reach-ship");
         galaxy.save().unwrap();
 
         let mut again = Galaxy::load_or_create(&dir, "test", 9).unwrap();
         let a2 = again.arrive("Alpha");
-        assert_eq!(a2.home.index, a.home.index);
-        assert_eq!(a2.probe_state, state);
-        assert_eq!(a2.probe_time, 42.0);
-        assert!(!a2.first_arrival);
+        assert_eq!(a2.player_id, a.player_id);
+        assert_eq!(a2.place, Some(place));
+        assert_eq!(a2.quests_done, vec!["reach-ship".to_string()]);
         assert!(a2.universe_time >= 0.0);
         std::fs::remove_dir_all(dir).ok();
     }
@@ -278,42 +218,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("test.json"),
-            r#"{"id":"test","seed":1,"next_home":4,"probes":{}}"#,
+            r#"{"format":3,"id":"test","seed":1,"epoch":0,"next_home":4,"probes":{}}"#,
         )
         .unwrap();
         let galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
-        assert_eq!(galaxy.next_home, 0);
+        assert_eq!(galaxy.player_count(), 0);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn stations_and_blocks_are_kept() {
-        let dir = temp("station-test");
-        let mut galaxy = Galaxy::load_or_create(&dir, "test", 3).unwrap();
-        galaxy.arrive("Builder");
-        let orbit = StationOrbit {
-            parent: Some(1),
-            state: State {
-                position: [7.0e6, 0.0, 0.0],
-                velocity: [0.0, 0.0, -7.5e3],
-            },
-            epoch: 12.0,
-        };
-        galaxy.station_built("Builder", 7, orbit, [0.0, 0.0, 0.0, 1.0]);
-        galaxy.station_built("Builder", 7, orbit, [0.0, 0.0, 0.0, 1.0]);
-        galaxy.place_block("Builder", 7, [1, 0, 0]);
-        galaxy.place_block("Builder", 7, [1, 0, 0]);
-        galaxy.place_block("Builder", 7, [0, 0, 0]);
-        galaxy.place_block("Builder", 7, [0, 1, 0]);
-        galaxy.remove_block("Builder", 7, [0, 1, 0]);
-        galaxy.save().unwrap();
-
-        let mut again = Galaxy::load_or_create(&dir, "test", 3).unwrap();
-        let welcome = again.arrive("Builder");
-        assert_eq!(welcome.stations.len(), 1);
-        assert_eq!(welcome.stations[0].orbit, orbit);
-        assert_eq!(welcome.stations[0].blocks, vec![[1, 0, 0]]);
         std::fs::remove_dir_all(dir).ok();
     }
 }

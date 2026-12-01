@@ -42,4 +42,13 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "ui_picking",
     # `--capture`: a screenshot saved as PNG.
     "png",
+    # The sky's map of the Milky Way.
+    "jpeg",
+    # The player's character: a glTF model, its animations.
+    "bevy_gltf",
+    "scene",
+    "bevy_animation",
+    "gltf_animation",
+    # A glTF scene is spawned through reflection: its components' types must be registered.
+    "reflect_auto_register",
 ] }

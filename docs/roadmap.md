@@ -1,4 +1,4 @@
-# Roadmap: real scale and real gravity
+# Roadmap
 
 The aim (the user's word, 2026-12-01): "ultra ambitious", close to No Man's Sky, with realistic
 gravity (orbits around bodies) and realistic sizes.
@@ -26,3 +26,12 @@ universe cannot: every player lives on the same clock. So, as in Elite Dangerous
    a low orbit just above the highest ground.
 3. **Landing.** Flight through an atmosphere, the surface at walking scale, the probe set down.
 4. **Moons, belts, more bodies**, and the server taking authority over movement.
+
+## Since the pivot (v0.4.0)
+
+The player is a person aboard Everlasting Encounter, in our real solar system. Phases 1 and 2 above
+carry over (real scale, gravity, planets with ground and air). Next, in the user's order:
+
+1. **The ship's control**: boarding the ship, leaving the spaceport, flying in real space (speeds
+   cheated at first).
+2. Then warp travel, landing, and a cosmos generated beyond the solar system.

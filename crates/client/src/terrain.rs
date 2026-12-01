@@ -80,6 +80,7 @@ impl Ground {
     }
 
     /// The height of what is underfoot in direction `dir` (in the planet's own frame).
+    #[allow(dead_code)] // For landing, with the ship.
     pub fn height(&self, dir: DVec3) -> f64 {
         self.terrain.height(v3(dir.normalize()))
     }
