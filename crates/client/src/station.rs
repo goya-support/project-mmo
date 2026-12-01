@@ -12,15 +12,17 @@ use std::collections::HashSet;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use mmo_protocol::{ClientMessage, MAX_STATION_BLOCKS};
+use mmo_protocol::{ClientMessage, MAX_STATION_BLOCKS, StarSystem, StationOrbit};
 
 use crate::navigation::{Clickable, Destination};
 use crate::net::Connection;
 use crate::probe::{Piloting, Probe, ProbeView};
 use crate::sky::MainCamera;
+use crate::space::{Rails, WorldPos, WorldVel, dvec, state, v3};
 use crate::{InGame, Screen, Session};
 
 /// The size of a block, in game units.
@@ -49,19 +51,26 @@ impl Plugin for StationPlugin {
             .add_systems(
                 Update,
                 (
-                    handle_request,
-                    construct,
+                    (handle_request, construct)
+                        .chain()
+                        .in_set(crate::space::Step::Late),
                     turn_rings,
                     fit_click_radius,
                     (
                         leave_building.after(crate::probe::switch),
-                        build_view,
                         aim_block,
                         place_and_remove,
                     )
-                        .chain()
-                        .after(crate::probe::follow),
+                        .chain(),
                 )
+                    .run_if(in_state(Screen::Playing)),
+            )
+            // The building view is set around the floating origin, like the probe's.
+            .add_systems(
+                PostUpdate,
+                build_view
+                    .after(crate::probe::follow)
+                    .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_state(Screen::Playing)),
             );
     }
@@ -99,11 +108,12 @@ struct BlockCell(IVec3);
 #[derive(Component)]
 struct StationRing(f32);
 
-/// A station core being built.
+/// A station core being built, on the orbit it will keep.
 #[derive(Component)]
 struct Construction {
     id: u64,
     started: f64,
+    orbit: StationOrbit,
 }
 
 #[derive(Component)]
@@ -237,20 +247,42 @@ fn setup_assets(
 fn spawn_known_stations(
     mut commands: Commands,
     session: Res<Session>,
+    time: Res<Time>,
     assets: Res<StationAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let now = session.universe_time(&time);
     for station in &session.welcome.stations {
         let cells = station.blocks.iter().map(|c| IVec3::from_array(*c));
+        let at = session.welcome.home.station_state(&station.orbit, now);
         spawn_station(
             &mut commands,
             &assets,
             &mut meshes,
             station.id,
-            Transform::from_translation(Vec3::from(station.position))
-                .with_rotation(Quat::from_array(station.rotation).normalize()),
+            station.orbit,
+            dvec(at.position),
+            Quat::from_array(station.rotation).normalize(),
             cells,
         );
+    }
+}
+
+/// The orbit something at `position` with `velocity` (around the star) keeps from `now` on:
+/// around the body whose gravity rules there.
+fn orbit_here(system: &StarSystem, position: DVec3, velocity: DVec3, now: f64) -> StationOrbit {
+    let parent = system.dominant(v3(position), now);
+    let (body_position, body_velocity) = match parent {
+        Some(i) => {
+            let body = system.planet_state(i, now);
+            (dvec(body.position), dvec(body.velocity))
+        }
+        None => (DVec3::ZERO, DVec3::ZERO),
+    };
+    StationOrbit {
+        parent,
+        state: state(position - body_position, velocity - body_velocity),
+        epoch: now,
     }
 }
 
@@ -263,14 +295,17 @@ fn block_bundle(assets: &StationAssets, cell: IVec3) -> impl Bundle {
     )
 }
 
-/// A finished station: the core, its ring, its blocks, and the grid of the building mode,
-/// hidden until then.
+/// A finished station on its orbit: the core, its ring, its blocks, and the grid of the building
+/// mode, hidden until then.
+#[allow(clippy::too_many_arguments)]
 fn spawn_station(
     commands: &mut Commands,
     assets: &StationAssets,
     meshes: &mut Assets<Mesh>,
     id: u64,
-    transform: Transform,
+    orbit: StationOrbit,
+    at: DVec3,
+    rotation: Quat,
     blocks: impl IntoIterator<Item = IVec3>,
 ) -> Entity {
     let blocks: Vec<IVec3> = blocks.into_iter().filter(|c| *c != IVec3::ZERO).collect();
@@ -285,7 +320,10 @@ fn spawn_station(
                 name: "Station core".into(),
                 radius: BLOCK,
             },
-            transform,
+            Rails::Station(orbit),
+            WorldPos(at),
+            WorldVel::default(),
+            Transform::from_rotation(rotation),
             Visibility::default(),
         ))
         .with_children(|station| {
@@ -353,21 +391,24 @@ fn handle_request(
     mut piloting: ResMut<Piloting>,
     mut destination: ResMut<Destination>,
     view: Res<ProbeView>,
-    probe: Query<&Transform, With<Probe>>,
+    session: Res<Session>,
+    probe: Query<(&Transform, &WorldPos, &WorldVel), With<Probe>>,
     constructions: Query<(), With<Construction>>,
     connection: Option<Res<Connection>>,
 ) {
     let Some(order) = request.0.take() else {
         return;
     };
-    let Ok(probe) = probe.single() else {
+    let Ok((probe, probe_at, probe_velocity)) = probe.single() else {
         return;
     };
-    // Ahead of the probe and off to one side, where the view sees it past the hull.
-    let site = Transform::from_translation(
-        probe.translation + view.rotation * (Vec3::new(0.45, 0.15, -1.0) * BUILD_DISTANCE),
-    )
-    .with_rotation(probe.rotation);
+    // Ahead of the probe and off to one side, where the view sees it past the hull, moving as
+    // the probe moves: the station keeps the probe's orbit.
+    let now = session.universe_time(&time);
+    let site_at =
+        probe_at.0 + (view.rotation * (Vec3::new(0.45, 0.15, -1.0) * BUILD_DISTANCE)).as_dvec3();
+    let orbit = orbit_here(&session.welcome.home, site_at, probe_velocity.0, now);
+    let site = Transform::from_rotation(probe.rotation);
     match order {
         StationOrder::BuildHere => {
             if !constructions.is_empty() {
@@ -375,13 +416,20 @@ fn handle_request(
             }
             // The probe stops to build.
             *destination = Destination::default();
-            spawn_construction(
-                &mut commands,
-                &assets,
-                site,
-                new_station_id(&time),
-                time.elapsed_secs_f64(),
-            );
+            commands
+                .spawn((
+                    Rails::Station(orbit),
+                    WorldPos(site_at),
+                    WorldVel(probe_velocity.0),
+                ))
+                .insert(construction_bundle(
+                    new_station_id(&time),
+                    time.elapsed_secs_f64(),
+                    orbit,
+                    site,
+                ))
+                .with_children(|c| construction_parts(c, &assets));
+            spawn_lasers(&mut commands, &assets);
         }
         StationOrder::Enter(station) => {
             *piloting = Piloting::Building(station);
@@ -400,13 +448,15 @@ fn handle_request(
                 &assets,
                 &mut meshes,
                 id,
-                site,
+                orbit,
+                site_at,
+                site.rotation,
                 blocks.iter().copied(),
             );
             if let Some(connection) = &connection {
                 connection.send(ClientMessage::StationBuilt {
                     id,
-                    position: site.translation.to_array(),
+                    orbit,
                     rotation: site.rotation.to_array(),
                 });
                 for cell in blocks {
@@ -422,47 +472,48 @@ fn handle_request(
 
 /// The construction site: three scaffold rings, the block growing between them, sparks where the
 /// lasers touch it, and the lasers themselves from the probe.
-fn spawn_construction(
-    commands: &mut Commands,
-    assets: &StationAssets,
-    site: Transform,
-    id: u64,
-    now: f64,
-) {
-    commands
-        .spawn((
-            InGame,
-            Construction { id, started: now },
-            site,
-            Visibility::default(),
-        ))
-        .with_children(|c| {
-            for (axis, speed) in [
-                (Vec3::X, 2.4f32),
-                (Vec3::new(0.0, 0.6, 0.8).normalize(), -1.9),
-                (Vec3::new(0.7, 0.7, 0.0).normalize(), 1.5),
-            ] {
-                c.spawn((
-                    Scaffold { axis, speed },
-                    Mesh3d(assets.scaffold.clone()),
-                    MeshMaterial3d(assets.glow.clone()),
-                    Transform::from_rotation(Quat::from_rotation_arc(Vec3::Y, axis)),
-                ));
-            }
-            c.spawn((
-                Growing,
-                Mesh3d(assets.core.clone()),
-                MeshMaterial3d(assets.growing.clone()),
-                Transform::from_scale(Vec3::splat(0.01)),
-            ));
-            for k in 0..14 {
-                c.spawn((
-                    Spark(k),
-                    Mesh3d(assets.spark.clone()),
-                    MeshMaterial3d(assets.laser.clone()),
-                ));
-            }
-        });
+fn construction_bundle(id: u64, now: f64, orbit: StationOrbit, site: Transform) -> impl Bundle {
+    (
+        InGame,
+        Construction {
+            id,
+            started: now,
+            orbit,
+        },
+        site,
+        Visibility::default(),
+    )
+}
+
+fn construction_parts(c: &mut ChildSpawnerCommands, assets: &StationAssets) {
+    for (axis, speed) in [
+        (Vec3::X, 2.4f32),
+        (Vec3::new(0.0, 0.6, 0.8).normalize(), -1.9),
+        (Vec3::new(0.7, 0.7, 0.0).normalize(), 1.5),
+    ] {
+        c.spawn((
+            Scaffold { axis, speed },
+            Mesh3d(assets.scaffold.clone()),
+            MeshMaterial3d(assets.glow.clone()),
+            Transform::from_rotation(Quat::from_rotation_arc(Vec3::Y, axis)),
+        ));
+    }
+    c.spawn((
+        Growing,
+        Mesh3d(assets.core.clone()),
+        MeshMaterial3d(assets.growing.clone()),
+        Transform::from_scale(Vec3::splat(0.01)),
+    ));
+    for k in 0..14 {
+        c.spawn((
+            Spark(k),
+            Mesh3d(assets.spark.clone()),
+            MeshMaterial3d(assets.laser.clone()),
+        ));
+    }
+}
+
+fn spawn_lasers(commands: &mut Commands, assets: &StationAssets) {
     for k in 0..3 {
         commands.spawn((
             InGame,
@@ -507,7 +558,7 @@ fn construct(
     mut meshes: ResMut<Assets<Mesh>>,
     mut progress: ResMut<ConstructionProgress>,
     connection: Option<Res<Connection>>,
-    sites: Query<(Entity, &Construction, &Transform, &Children)>,
+    sites: Query<(Entity, &Construction, &Transform, &WorldPos, &Children)>,
     probe: Query<&Transform, (With<Probe>, Without<Construction>)>,
     mut parts: Query<
         (
@@ -529,7 +580,7 @@ fn construct(
         ),
     >,
 ) {
-    let Ok((site_entity, construction, site, children)) = sites.single() else {
+    let Ok((site_entity, construction, site, site_at, children)) = sites.single() else {
         progress.0 = None;
         return;
     };
@@ -590,13 +641,15 @@ fn construct(
             &assets,
             &mut meshes,
             construction.id,
-            *site,
+            construction.orbit,
+            site_at.0,
+            site.rotation,
             [],
         );
         if let Some(connection) = connection {
             connection.send(ClientMessage::StationBuilt {
                 id: construction.id,
-                position: site.translation.to_array(),
+                orbit: construction.orbit,
                 rotation: site.rotation.to_array(),
             });
         }

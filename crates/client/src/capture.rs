@@ -8,8 +8,12 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 
 use crate::navigation::{Clickable, Destination};
 use crate::probe::{Core, CoreState, CoreView, Piloting, Probe};
+use crate::space::{Gravity, WorldPos, WorldVel};
 use crate::station::{Station, StationOrder, StationRequest};
+use crate::system::PlanetBody;
 use crate::{Screen, Session};
+use bevy::math::DVec3;
+use mmo_protocol::PlanetKind;
 
 /// Seconds into the session when the picture is taken.
 const AFTER: f64 = 9.0;
@@ -39,7 +43,8 @@ impl Plugin for CapturePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (go_into_core, travel, scenario, capture).run_if(in_state(Screen::Playing)),
+            (go_into_core, travel, scenario, orbit_scenario, capture)
+                .run_if(in_state(Screen::Playing)),
         );
     }
 }
@@ -74,19 +79,18 @@ fn go_into_core(
     mut piloting: ResMut<Piloting>,
     mut view: ResMut<CoreView>,
     probe: Query<&Transform, (With<Probe>, Without<Core>)>,
-    mut cores: Query<(&mut Core, &mut Transform), Without<Probe>>,
+    mut cores: Query<&mut Core, Without<Probe>>,
 ) {
     if !wanted.0 || time.elapsed_secs_f64() - session.started < 2.0 {
         return;
     }
-    let (Ok(structure), Ok((mut core, mut transform))) = (probe.single(), cores.single_mut())
-    else {
+    let (Ok(structure), Ok(mut core)) = (probe.single(), cores.single_mut()) else {
         return;
     };
     wanted.0 = false;
     *piloting = Piloting::Core;
     core.state = CoreState::Free;
-    transform.translation = structure.translation + structure.rotation * Vec3::new(4.0, 1.5, -5.0);
+    core.offset = structure.rotation * Vec3::new(4.0, 1.5, -5.0);
     view.yaw = 2.2;
     view.pitch = -0.25;
     view.distance = 6.0;
@@ -204,6 +208,69 @@ fn scenario(
                 request.0 = Some(StationOrder::Enter(station));
                 wanted.name = None;
             }
+        }
+        _ => {}
+    }
+}
+
+/// `--scenario orbit`: the probe put on a circular orbit around the viable world, half a radius
+/// up, its altitude printed as it goes round: gravity alone must keep it there.
+#[allow(clippy::type_complexity)]
+fn orbit_scenario(
+    time: Res<Time>,
+    session: Res<Session>,
+    mut wanted: ResMut<CaptureScenario>,
+    mut destination: ResMut<Destination>,
+    mut view: ResMut<crate::probe::ProbeView>,
+    planets: Query<(Entity, &PlanetBody, &WorldPos, &WorldVel, &Gravity), Without<Probe>>,
+    mut probe: Query<(&mut WorldPos, &mut WorldVel), With<Probe>>,
+) {
+    if wanted.name.as_deref() != Some("orbit") {
+        return;
+    }
+    let elapsed = time.elapsed_secs_f64() - session.started;
+    let Some((entity, _, at, velocity, gravity)) = planets
+        .iter()
+        .find(|(_, p, ..)| p.0.kind == PlanetKind::Viable)
+    else {
+        return;
+    };
+    let Ok((mut position, mut probe_velocity)) = probe.single_mut() else {
+        return;
+    };
+    let altitude = (position.0 - at.0).length() - gravity.radius;
+    match wanted.step {
+        0 if elapsed > 1.0 => {
+            let r = gravity.radius * 1.5;
+            let out = DVec3::new(0.3, 0.2, 1.0).normalize();
+            position.0 = at.0 + out * r;
+            let along = DVec3::Y.cross(out).normalize();
+            probe_velocity.0 = velocity.0 + along * (gravity.mu / r).sqrt();
+            *destination = Destination {
+                target: Some(entity),
+                arrived: true,
+                hold: None,
+            };
+            // Looking past the probe at the planet's limb.
+            let down = (-out + along * 0.9).normalize().as_vec3();
+            view.rotation = Transform::default()
+                .looking_to(down, along.as_vec3())
+                .rotation;
+            wanted.step = 1;
+        }
+        1 if elapsed > 2.0 => {
+            println!(
+                "orbit: altitude {:.1} km at {elapsed:.1} s",
+                altitude / 1000.0
+            );
+            wanted.step = 2;
+        }
+        2 if elapsed > 8.8 => {
+            println!(
+                "orbit: altitude {:.1} km at {elapsed:.1} s",
+                altitude / 1000.0
+            );
+            wanted.step = 3;
         }
         _ => {}
     }

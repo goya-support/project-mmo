@@ -9,8 +9,10 @@ mod net;
 mod probe;
 mod shapes;
 mod sky;
+mod space;
 mod station;
 mod system;
+mod trace;
 
 use bevy::prelude::*;
 use mmo_protocol::Welcome;
@@ -112,7 +114,9 @@ fn main() {
             probe::ProbePlugin,
             hud::HudPlugin,
             navigation::NavigationPlugin,
+            space::SpacePlugin,
             station::StationPlugin,
+            trace::TracePlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

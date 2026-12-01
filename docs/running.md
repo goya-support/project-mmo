@@ -3,14 +3,18 @@
 Requires Rust (edition 2024). On Linux, Bevy also needs the system packages listed in the CI
 workflow.
 
+```bash
+./scripts/run-release.sh       # Linux, macOS
+```
+
 ```powershell
-./run-release.ps1
+./scripts/run-release.ps1      # Windows
 ```
 
 This builds the workspace in release, starts a galaxy server on port 7777 if none is listening
 (its output goes to `target/server.log`), and opens the game. Closing the game stops the server
-it started. `-SkipBuild` plays the existing build; `-Clients 2` opens two windows on the same
-galaxy.
+it started. `--skip-build` (`-SkipBuild` in PowerShell) plays the existing build; `--clients 2`
+(`-Clients 2`) opens two windows on the same galaxy.
 
 By hand:
 
@@ -19,17 +23,16 @@ cargo run --release -p mmo-server -- --port 7777 --galaxy-id galaxy-0 --seed 123
 cargo run --release -p mmo-client -- --server 127.0.0.1:7777
 ```
 
-The galaxy is saved in `data/<galaxy id>.json`. Delete that file to start the galaxy over.
+The galaxy is saved in `data/<galaxy id>.json`. Delete that file to start the galaxy over. A file
+from before v0.2.0 is set aside on its own (renamed `*.old-<time>.json`): the galaxy starts over.
 
 ## Controls
 
-| Input | Action |
-|---|---|
 Flying the structure (there is no manual flight):
 
 | Input | Action |
 |---|---|
-| Right click on a planet or the star | menu: **Move to** it (the probe flies itself there and holds station), or **Stop here** |
+| Right click on a planet or the star | menu: **Go into orbit around** it (the drive carries the probe there and drops it on a circular orbit), or **Stop here** |
 | Left drag | turn the view, on its own axes: there is no fixed up |
 | A / E on AZERTY (Q / E on QWERTY) | roll the view |
 | Wheel | camera distance |
@@ -40,7 +43,7 @@ Right-click menu, flying the structure:
 
 | On | Entries |
 |---|---|
-| a planet or the star | Move to |
+| a planet or the star | Go into orbit around it |
 | a station core | Move to, Build on this station |
 | empty space | Build a station core here (ten seconds of construction) |
 | anything, while travelling | Stop here |
@@ -91,5 +94,7 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
   blocks; the distance between them is printed before and after, and must not change.
 - A capture opens its window off every screen and without the focus, so it never shows up over
   what you are doing.
+- `--scenario orbit` with `--capture`: the probe is put on a circular orbit around the viable
+  world, half a radius up; its altitude is printed at 2 s and near 9 s, and must hold.
 - `--travel` with `--capture`: the probe is sent to the nearest body two seconds in, as "Move to"
   would.

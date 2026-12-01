@@ -142,25 +142,29 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
         }
     );
     write
-        .write_all(encode(&ServerMessage::Welcome(welcome)).as_bytes())
+        .write_all(encode(&ServerMessage::Welcome(Box::new(welcome))).as_bytes())
         .await?;
 
     while let Some(line) = lines.next_line().await? {
         match decode::<ClientMessage>(&line) {
-            Ok(ClientMessage::ProbeState { position, rotation }) => {
-                galaxy.lock().await.moved(&name, position, rotation);
+            Ok(ClientMessage::ProbeState {
+                state,
+                time,
+                rotation,
+            }) => {
+                galaxy.lock().await.moved(&name, state, time, rotation);
             }
             Ok(ClientMessage::IntroSeen) => galaxy.lock().await.intro_seen(&name),
             Ok(ClientMessage::StationBuilt {
                 id,
-                position,
+                orbit,
                 rotation,
             }) => {
                 println!("{address}: {name} built station {id}");
                 galaxy
                     .lock()
                     .await
-                    .station_built(&name, id, position, rotation);
+                    .station_built(&name, id, orbit, rotation);
             }
             Ok(ClientMessage::PlaceBlock { station, cell }) => {
                 galaxy.lock().await.place_block(&name, station, cell);

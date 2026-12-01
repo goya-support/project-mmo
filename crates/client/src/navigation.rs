@@ -47,13 +47,18 @@ pub struct Destination {
     pub arrived: bool,
     /// The distance it holds, fixed on arrival: a station that grows while the player builds on
     /// it must not push the probe away.
-    pub hold: Option<f32>,
+    pub hold: Option<f64>,
 }
 
 impl Destination {
-    /// How far from a body of this radius the probe stops.
-    pub fn standoff(radius: f32) -> f32 {
-        radius * 2.5 + 30.0
+    /// The radius of the orbit the drive drops the probe into around a body of this radius: half
+    /// a radius up for a planet, three radii out for a star.
+    pub fn orbit_radius(radius: f64) -> f64 {
+        if radius > 1.0e8 {
+            radius * 4.0
+        } else {
+            radius * 1.5
+        }
     }
 }
 
@@ -156,7 +161,11 @@ fn open_menu(
         Some((target, (thing, is_station))) => {
             entries.push((
                 MenuAction::MoveTo(target),
-                format!("Move to {}", thing.name),
+                if is_station {
+                    format!("Move to {}", thing.name)
+                } else {
+                    format!("Go into orbit around {}", thing.name)
+                },
             ));
             if is_station {
                 entries.push((

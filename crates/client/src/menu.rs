@@ -308,7 +308,7 @@ fn receive(
                 status.text.clear();
                 commands.insert_resource(Session {
                     name: last_name.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
-                    welcome,
+                    welcome: *welcome,
                     started: time.elapsed_secs_f64(),
                 });
                 next.set(Screen::Playing);

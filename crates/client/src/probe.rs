@@ -18,6 +18,7 @@
 //! building on it. An arrow on screen always points to the structure (see `hud.rs`).
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 
@@ -25,16 +26,20 @@ use crate::navigation::{Clickable, Destination};
 use crate::net::Connection;
 use crate::shapes::{bezier, blade, crystal, hexagon, swell};
 use crate::sky::MainCamera;
-use crate::system::{PlanetBody, Star};
+use crate::space::{
+    Focus, Gravity, Step, WorldPos, WorldVel, dvec, gravity_at, place_around_origin, state,
+};
 use crate::{InGame, Screen, Session};
 
-/// The autopilot's acceleration, in units per second squared, and its cruising speeds: a share of
-/// the distance left, within these bounds, so a far planet is reached in seconds, not minutes.
-const NAV_ACCEL: f32 = 90.0;
-const CRUISE_MIN: f32 = 25.0;
-const CRUISE_MAX: f32 = 900.0;
-/// With no destination, the stabilizers bleed off this share of the speed per second.
-const DRIFT_DAMPING: f32 = 0.8;
+/// The drive: how much of the distance left it covers each second (so a planet an astronomical
+/// unit away is reached in under a minute), and its speed bounds, in m/s.
+const DRIVE_RATE: f64 = 0.45;
+const DRIVE_MIN: f64 = 40.0;
+const DRIVE_MAX: f64 = 2.0e11;
+/// The thrusters' acceleration near a station, m/s².
+const THRUST: f64 = 30.0;
+/// Near a station, the probe holds this far from it, metres.
+const STATION_STANDOFF: f64 = 60.0;
 /// Radians per second the view rolls while Q or E (A or E on AZERTY) is held.
 const ROLL_SPEED: f32 = 1.4;
 const LOOK_SENSITIVITY: f32 = 0.005;
@@ -69,14 +74,23 @@ impl Plugin for ProbePlugin {
         app.add_systems(OnEnter(Screen::Playing), spawn_probe)
             .add_systems(
                 Update,
-                (switch, look, fly, fly_core, collide, follow, report)
+                (switch, look, fly, fly_core, collide, report)
                     .chain()
+                    .in_set(Step::Physics)
                     .run_if(in_state(Screen::Playing)),
             )
             .add_systems(
                 Update,
                 (spin_core, pulse_payload, fire_nozzles)
-                    .after(follow)
+                    .in_set(Step::Late)
+                    .run_if(in_state(Screen::Playing)),
+            )
+            // After everything moved: the origin, then the camera around it.
+            .add_systems(
+                PostUpdate,
+                (choose_focus, place_around_origin, follow)
+                    .chain()
+                    .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_state(Screen::Playing)),
             );
     }
@@ -91,12 +105,14 @@ pub enum Piloting {
     Building(Entity),
 }
 
-/// The structure, and the probe as the server knows it.
+/// The structure, and the probe as the server knows it. Its true place and speed are its
+/// [`WorldPos`] and [`WorldVel`].
 #[derive(Component, Default)]
 pub struct Probe {
-    pub velocity: Vec3,
-    /// Where the player pushes this frame, in world space, of length 0 to 1.
+    /// Where its engines push this frame, in world space, of length 0 to 1.
     pub push: Vec3,
+    /// The drive is carrying it.
+    pub driving: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,10 +125,12 @@ pub enum CoreState {
     Returning,
 }
 
-/// The thinking heart.
+/// The thinking heart. Out of the structure, it moves locally around it: its place is the
+/// structure's plus `offset`, metres, in world axes.
 #[derive(Component)]
 pub struct Core {
     pub state: CoreState,
+    pub offset: Vec3,
     pub velocity: Vec3,
 }
 
@@ -163,20 +181,25 @@ struct ReportTimer(Timer);
 fn spawn_probe(
     mut commands: Commands,
     session: Res<Session>,
+    time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let w = &session.welcome;
-    let position = Vec3::from(w.spawn_position);
+    // Where the probe is now: where it was last known, carried along its orbit since.
+    let now = session.universe_time(&time);
+    let start = w.home.coast(&w.probe_state, w.probe_time, now);
+    let (world_position, world_velocity) = (dvec(start.position), dvec(start.velocity));
     // A new probe faces the star, tilted any which way; a returning one as it was left.
     let attitude = if w.first_arrival {
         let tilt = Vec3::new(0.45, 1.0, -0.6).normalize();
-        Transform::from_translation(position)
-            .looking_at(Vec3::ZERO, tilt)
+        Transform::default()
+            .looking_to((-world_position).normalize().as_vec3(), tilt)
             .rotation
     } else {
-        Quat::from_array(w.spawn_rotation).normalize()
+        Quat::from_array(w.probe_rotation).normalize()
     };
+    let position = Vec3::ZERO;
     commands.insert_resource(Piloting::Structure);
     commands.insert_resource(ProbeView {
         // Three quarters from behind: the star ahead, the probe's long side in view.
@@ -359,6 +382,8 @@ fn spawn_probe(
         .spawn((
             InGame,
             Probe::default(),
+            WorldPos(world_position),
+            WorldVel(world_velocity),
             Transform::from_translation(position).with_rotation(attitude),
             Visibility::default(),
         ))
@@ -396,8 +421,11 @@ fn spawn_probe(
             InGame,
             Core {
                 state: CoreState::Docked,
+                offset: Vec3::ZERO,
                 velocity: Vec3::ZERO,
             },
+            WorldPos(world_position),
+            WorldVel(world_velocity),
             Transform::from_translation(position).with_rotation(attitude),
             Visibility::default(),
         ))
@@ -446,6 +474,7 @@ pub(crate) fn switch(
             *piloting = Piloting::Core;
             core.state = CoreState::Free;
             core.velocity = Vec3::ZERO;
+            core.offset = Vec3::ZERO;
             // Looking the way the probe's view looked, as far as the structure's axes allow.
             let relative = structure.rotation.inverse() * view.rotation;
             let forward = relative * Vec3::NEG_Z;
@@ -497,7 +526,7 @@ fn look(
                 * Quat::from_rotation_x(-delta.y * LOOK_SENSITIVITY)
                 * Quat::from_rotation_z(roll * ROLL_SPEED * time.delta_secs());
             view.rotation = (view.rotation * turn).normalize();
-            view.distance = (view.distance * zoom).clamp(7.0, 140.0);
+            view.distance = (view.distance * zoom).clamp(7.0, 400.0);
         }
         Piloting::Core => {
             core_view.yaw -= delta.x * LOOK_SENSITIVITY;
@@ -537,98 +566,127 @@ fn boosting(keys: &ButtonInput<KeyCode>) -> bool {
     keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
 }
 
-/// The structure flies itself: to its destination if it has one, holding station once there and
-/// following the body along its orbit; otherwise it slows to a stop.
+/// The structure in space: it falls under the gravity of every body, always. With a destination,
+/// the drive carries it there (not Newtonian: faster than light at full stretch, slowing as the
+/// target nears) and drops it into a circular orbit around a planet or the star; near a station,
+/// the thrusters hold it alongside. Without one, nothing but gravity moves it.
 #[allow(clippy::type_complexity)]
 fn fly(
     time: Res<Time>,
-    session: Res<Session>,
     view: Res<ProbeView>,
     mut destination: ResMut<Destination>,
-    bodies: Query<(&Clickable, &Transform, Option<&PlanetBody>), Without<Probe>>,
-    mut probe: Query<(&mut Probe, &mut Transform)>,
+    sources: Query<(&WorldPos, &Gravity), Without<Probe>>,
+    targets: Query<(&WorldPos, &WorldVel, &Clickable, Option<&Gravity>), Without<Probe>>,
+    mut probe: Query<(&mut Probe, &mut WorldPos, &mut WorldVel, &mut Transform)>,
 ) {
-    let Ok((mut probe, mut transform)) = probe.single_mut() else {
+    let Ok((mut probe, mut position, mut velocity, mut transform)) = probe.single_mut() else {
         return;
     };
-    let dt = time.delta_secs();
+    let dt = time.delta_secs_f64();
     if dt <= 0.0 {
         return;
     }
-
-    let target = destination.target.and_then(|t| bodies.get(t).ok());
+    let target = destination.target.and_then(|t| targets.get(t).ok());
     if destination.target.is_some() && target.is_none() {
         *destination = Destination::default();
     }
-    let wanted_velocity = match target {
-        Some((body, body_transform, planet)) => {
-            // Where the body goes: a planet along its orbit, the star nowhere.
-            let body_velocity = planet.map_or(Vec3::ZERO, |planet| {
-                let t = time.elapsed_secs_f64() - session.started;
-                (Vec3::from(planet.0.position_at(t + 0.05))
-                    - Vec3::from(planet.0.position_at(t - 0.05)))
-                    / 0.1
-            });
-            let to = body_transform.translation - transform.translation;
-            let distance = to.length();
-            // Until arrival, the standoff follows the body's size; from then on, the distance
-            // held stays what it was.
-            let standoff = destination
-                .hold
-                .unwrap_or_else(|| Destination::standoff(body.radius));
-            let left = distance - standoff;
-            if destination.hold.is_none() && left > 1.0 {
-                destination.arrived = false;
-                // As fast as it can still stop in time, within the cruising bounds.
-                let cruise = (left * 0.5).clamp(CRUISE_MIN, CRUISE_MAX);
-                let speed = (2.0 * NAV_ACCEL * left).sqrt().min(cruise);
-                body_velocity + to / distance * speed
+
+    probe.driving = false;
+    let mut push = DVec3::ZERO;
+    match target {
+        // Travelling: the drive, toward the point where the orbit (or the holding) begins.
+        Some((body_at, body_velocity, body, pull)) if !destination.arrived => {
+            let rel = position.0 - body_at.0;
+            let arrive_at = match pull {
+                Some(pull) => Destination::orbit_radius(pull.radius),
+                None => STATION_STANDOFF + body.radius as f64,
+            };
+            let goal = body_at.0 + rel.normalize_or(DVec3::X) * arrive_at;
+            let to_goal = goal - position.0;
+            let left = to_goal.length();
+            if left > (arrive_at * 0.002).max(20.0) {
+                probe.driving = true;
+                let speed = (left * DRIVE_RATE).clamp(DRIVE_MIN, DRIVE_MAX);
+                velocity.0 = body_velocity.0 + to_goal / left * speed;
+                push = to_goal / left;
             } else {
                 destination.arrived = true;
-                destination.hold = Some(standoff);
-                // Holding station: matching the body, and easing back to the distance held.
-                body_velocity
-                    + to / distance.max(0.01) * (left * 2.0).clamp(-CRUISE_MAX, CRUISE_MAX)
+                match pull {
+                    // Orbit insertion: the speed of a circular orbit, square to the radius, in
+                    // the plane the probe was already moving in.
+                    Some(pull) => {
+                        let rel = position.0 - body_at.0;
+                        let rel_velocity = velocity.0 - body_velocity.0;
+                        let mut normal = rel.cross(rel_velocity);
+                        if normal.length_squared() < 1e-6 {
+                            normal = rel.cross(view.rotation.mul_vec3(Vec3::Y).as_dvec3());
+                        }
+                        let along = normal.cross(rel).normalize_or(DVec3::Z);
+                        velocity.0 = body_velocity.0
+                            + along * mmo_protocol::orbit::circular_speed(pull.mu, rel.length());
+                    }
+                    None => velocity.0 = body_velocity.0,
+                }
             }
         }
-        None => probe.velocity * (-DRIFT_DAMPING * dt).exp(),
-    };
+        // Alongside a station: the thrusters keep the probe there.
+        Some((body_at, body_velocity, body, None)) => {
+            let to = body_at.0 - position.0;
+            let hold = destination
+                .hold
+                .unwrap_or(STATION_STANDOFF + body.radius as f64);
+            destination.hold = Some(hold);
+            let wanted = body_velocity.0 + to.normalize_or(DVec3::X) * (to.length() - hold) * 0.5;
+            let change = wanted - velocity.0;
+            velocity.0 += change.clamp_length_max(THRUST * dt);
+            push = change / (THRUST * 0.25);
+        }
+        // In orbit, or free: gravity alone.
+        _ => {}
+    }
 
-    let change = wanted_velocity - probe.velocity;
-    let step = change.clamp_length_max(NAV_ACCEL * dt);
-    probe.velocity += step;
-    // The thrusters show the push: full while it accelerates hard, nothing while it coasts.
-    probe.push = change.normalize_or_zero() * (change.length() / (NAV_ACCEL * 0.25)).min(1.0);
-    let velocity = probe.velocity;
-    transform.translation += velocity * dt;
+    if !probe.driving {
+        // Velocity Verlet would be finer; at a frame's step, around orbits of an hour and more,
+        // semi-implicit Euler keeps an orbit closed to well under a kilometre per turn.
+        let pull = gravity_at(position.0, sources.iter().map(|(p, g)| (p.0, *g)));
+        velocity.0 += pull * dt;
+    }
+    position.0 += velocity.0 * dt;
+    probe.push = push.clamp_length_max(1.0).as_vec3();
 
     // The nose turns toward where it is pushed hardest, keeping the view's roll.
     if probe.push.length() > 0.3 {
         let up = view.rotation * Vec3::Y;
         let aim = Transform::default().looking_to(probe.push, up).rotation;
-        transform.rotation = transform.rotation.slerp(aim, (dt * 1.5).min(1.0));
+        transform.rotation = transform.rotation.slerp(aim, (dt as f32 * 1.5).min(1.0));
     }
 }
 
-/// The core: carried while docked, flown while free, flying itself home while returning.
+/// The core: carried while docked, moved by hand while free, flying itself home while returning.
+/// It moves locally, around the structure: its place is the structure's plus an offset.
 ///
 /// Free, it moves like a builder: no inertia, along the view (forward where the camera looks, up
 /// to the top of the screen), the view itself turning against the structure's axes, never rolled.
+#[allow(clippy::type_complexity)]
 fn fly_core(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     core_view: Res<CoreView>,
-    probe: Query<&Transform, (With<Probe>, Without<Core>)>,
-    mut cores: Query<(&mut Core, &mut Transform)>,
+    probe: Query<(&Transform, &WorldPos, &WorldVel), (With<Probe>, Without<Core>)>,
+    mut cores: Query<(&mut Core, &mut Transform, &mut WorldPos, &mut WorldVel), Without<Probe>>,
 ) {
-    let (Ok(structure), Ok((mut core, mut transform))) = (probe.single(), cores.single_mut())
+    let (
+        Ok((structure, structure_at, structure_velocity)),
+        Ok((mut core, mut transform, mut at, mut velocity)),
+    ) = (probe.single(), cores.single_mut())
     else {
         return;
     };
     let dt = time.delta_secs();
     match core.state {
         CoreState::Docked => {
-            *transform = structure.with_scale(Vec3::ONE);
+            core.offset = Vec3::ZERO;
+            transform.rotation = structure.rotation;
         }
         CoreState::Free => {
             // Along the view: forward is where the camera looks, up is the top of the screen.
@@ -637,30 +695,31 @@ fn fly_core(
             let speed = CORE_SPEED * if boosting(&keys) { 3.0 } else { 1.0 };
             let wanted = view * keys_direction(&keys).normalize_or_zero() * speed;
             core.velocity = core.velocity.lerp(wanted, (dt * 10.0).min(1.0));
-            let velocity = core.velocity;
-            transform.translation += velocity * dt;
-            let offset = transform.translation - structure.translation;
-            if offset.length() > CORE_LEASH {
-                transform.translation = structure.translation + offset.normalize() * CORE_LEASH;
+            let step = core.velocity * dt;
+            core.offset += step;
+            if core.offset.length() > CORE_LEASH {
+                core.offset = core.offset.normalize() * CORE_LEASH;
             }
             transform.rotation = transform.rotation.slerp(heading, (dt * 6.0).min(1.0));
         }
         CoreState::Returning => {
-            let offset = structure.translation - transform.translation;
-            let distance = offset.length();
+            let distance = core.offset.length();
             let step = (30.0 + distance * 3.0) * dt;
             if distance <= step.max(0.05) {
                 core.state = CoreState::Docked;
                 core.velocity = Vec3::ZERO;
-                *transform = structure.with_scale(Vec3::ONE);
+                core.offset = Vec3::ZERO;
             } else {
-                transform.translation += offset / distance * step;
+                let offset = core.offset;
+                core.offset = offset - offset / distance * step;
                 transform.rotation = transform
                     .rotation
                     .slerp(structure.rotation, (dt * 4.0).min(1.0));
             }
         }
     }
+    at.0 = structure_at.0 + core.offset.as_dvec3();
+    velocity.0 = structure_velocity.0;
 }
 
 /// The core turns on its long axis.
@@ -702,15 +761,21 @@ fn fire_nozzles(
     }
 }
 
-/// Pushes a point out of every body it entered, and cancels its speed into them.
-fn push_out(position: &mut Vec3, velocity: &mut Vec3, bodies: impl Iterator<Item = (Vec3, f32)>) {
-    for (center, radius) in bodies {
+/// Pushes a point out of every body it entered, and takes away its speed into them (relative to
+/// the body, which moves too).
+fn push_out(
+    position: &mut DVec3,
+    velocity: &mut DVec3,
+    bodies: impl Iterator<Item = (DVec3, DVec3, f64)>,
+) {
+    for (center, body_velocity, radius) in bodies {
         let offset = *position - center;
         let distance = offset.length();
         if distance < radius && distance > 0.0 {
             let normal = offset / distance;
             *position = center + normal * radius;
-            let into = velocity.dot(normal);
+            let relative = *velocity - body_velocity;
+            let into = relative.dot(normal);
             if into < 0.0 {
                 *velocity -= normal * into;
             }
@@ -718,36 +783,34 @@ fn push_out(position: &mut Vec3, velocity: &mut Vec3, bodies: impl Iterator<Item
     }
 }
 
-/// Neither the probe nor its core can fly through the star or a planet.
+/// The probe cannot fly through the star or a planet: it comes to rest on them.
 #[allow(clippy::type_complexity)]
 fn collide(
-    mut probe: Query<(&mut Probe, &mut Transform), Without<Core>>,
-    mut cores: Query<(&mut Core, &mut Transform), Without<Probe>>,
-    stars: Query<(&Star, &Transform), (Without<Probe>, Without<Core>)>,
-    planets: Query<(&PlanetBody, &Transform), (Without<Probe>, Without<Core>)>,
+    mut probe: Query<(&mut WorldPos, &mut WorldVel), With<Probe>>,
+    bodies: Query<(&WorldPos, &WorldVel, &Gravity), Without<Probe>>,
 ) {
-    let bodies = || {
-        stars
-            .iter()
-            .map(|(s, t)| (t.translation, s.radius * 1.15))
-            .chain(
-                planets
-                    .iter()
-                    .map(|(p, t)| (t.translation, p.0.radius + 4.0)),
-            )
+    let Ok((mut position, mut velocity)) = probe.single_mut() else {
+        return;
     };
-    if let Ok((mut probe, mut transform)) = probe.single_mut() {
-        let mut velocity = probe.velocity;
-        push_out(&mut transform.translation, &mut velocity, bodies());
-        probe.velocity = velocity;
-    }
-    if let Ok((mut core, mut transform)) = cores.single_mut()
-        && core.state == CoreState::Free
-    {
-        let mut velocity = core.velocity;
-        push_out(&mut transform.translation, &mut velocity, bodies());
-        core.velocity = velocity;
-    }
+    push_out(
+        &mut position.0,
+        &mut velocity.0,
+        bodies.iter().map(|(p, v, g)| (p.0, v.0, g.radius + 10.0)),
+    );
+}
+
+/// The camera looks at the structure, the core, or the station being built on.
+fn choose_focus(
+    piloting: Res<Piloting>,
+    mut focus: ResMut<Focus>,
+    probe: Query<Entity, With<Probe>>,
+    cores: Query<Entity, With<Core>>,
+) {
+    focus.0 = match *piloting {
+        Piloting::Structure => probe.single().ok(),
+        Piloting::Core => cores.single().ok(),
+        Piloting::Building(station) => Some(station),
+    };
 }
 
 #[allow(clippy::type_complexity)]
@@ -780,17 +843,19 @@ pub(crate) fn follow(
 
 fn report(
     time: Res<Time>,
+    session: Res<Session>,
     mut timer: ResMut<ReportTimer>,
     connection: Option<Res<Connection>>,
-    probe: Query<&Transform, With<Probe>>,
+    probe: Query<(&Transform, &WorldPos, &WorldVel), With<Probe>>,
 ) {
     if !timer.0.tick(time.delta()).just_finished() {
         return;
     }
-    if let (Some(connection), Ok(probe)) = (connection, probe.single()) {
+    if let (Some(connection), Ok((transform, position, velocity))) = (connection, probe.single()) {
         connection.send(ClientMessage::ProbeState {
-            position: probe.translation.to_array(),
-            rotation: probe.rotation.to_array(),
+            state: state(position.0, velocity.0),
+            time: session.universe_time(&time),
+            rotation: transform.rotation.to_array(),
         });
     }
 }

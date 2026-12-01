@@ -1,0 +1,259 @@
+//! Space at real scale: positions in 64-bit floats, rendered around a floating origin.
+//!
+//! A star system spans billions of kilometres, far past what 32-bit floats can place to the
+//! metre. So everything that moves through the system carries its true place in a [`WorldPos`]
+//! (metres from the star, `f64`), and each frame the scene is rendered around the thing the camera
+//! looks at, the [`Origin`]: its `Transform` is its place minus the origin's, small and precise
+//! where it matters, and still right to a few kilometres a whole system away.
+//!
+//! Planets and stations are "on rails" ([`Rails`]): their Kepler orbits on the universe clock put
+//! them at the same place on every machine. The probe is not: it falls freely under the gravity
+//! of every [`Gravity`] source.
+
+use bevy::math::DVec3;
+use bevy::prelude::*;
+use mmo_protocol::StationOrbit;
+use mmo_protocol::orbit::{State, V3};
+
+use crate::{Screen, Session};
+
+pub struct SpacePlugin;
+
+impl Plugin for SpacePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Origin>()
+            .init_resource::<Focus>()
+            .configure_sets(Update, (Step::Rails, Step::Physics, Step::Late).chain())
+            .add_systems(
+                Update,
+                ride_rails
+                    .in_set(Step::Rails)
+                    .run_if(in_state(Screen::Playing)),
+            )
+            .add_systems(
+                PostUpdate,
+                place_around_origin
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(in_state(Screen::Playing)),
+            );
+    }
+}
+
+/// The order of a frame: bodies on rails move first, then what falls freely among them, then
+/// whatever reads where everything ended up.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Step {
+    Rails,
+    Physics,
+    Late,
+}
+
+/// Where something truly is: metres from the star.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct WorldPos(pub DVec3);
+
+/// How fast it truly moves: metres per second, against the star.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct WorldVel(pub DVec3);
+
+/// A body that pulls: its gravitational parameter (G times its mass) and its radius.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Gravity {
+    pub mu: f64,
+    pub radius: f64,
+}
+
+/// What puts a body where it is: a planet's orbit (by index in the system), or a station's.
+#[derive(Component, Clone, Copy, Debug)]
+pub enum Rails {
+    Planet(usize),
+    Station(StationOrbit),
+}
+
+/// The world position rendered at the scene's (0, 0, 0): where the camera looks.
+#[derive(Resource, Default)]
+pub struct Origin(pub DVec3);
+
+/// What the origin follows: the entity the camera looks at this frame.
+#[derive(Resource, Default)]
+pub struct Focus(pub Option<Entity>);
+
+pub fn dvec(v: V3) -> DVec3 {
+    DVec3::from_array(v)
+}
+
+pub fn v3(v: DVec3) -> V3 {
+    v.to_array()
+}
+
+pub fn state(position: DVec3, velocity: DVec3) -> State {
+    State {
+        position: v3(position),
+        velocity: v3(velocity),
+    }
+}
+
+impl Session {
+    /// The universe clock now: the server's reading at the welcome, plus the time since.
+    pub fn universe_time(&self, time: &Time) -> f64 {
+        self.welcome.universe_time + (time.elapsed_secs_f64() - self.started)
+    }
+}
+
+fn ride_rails(
+    time: Res<Time>,
+    session: Res<Session>,
+    mut bodies: Query<(&Rails, &mut WorldPos, &mut WorldVel)>,
+) {
+    let now = session.universe_time(&time);
+    let system = &session.welcome.home;
+    for (rails, mut position, mut velocity) in &mut bodies {
+        let state = match rails {
+            Rails::Planet(index) => system.planet_state(*index, now),
+            Rails::Station(orbit) => system.station_state(orbit, now),
+        };
+        position.0 = dvec(state.position);
+        velocity.0 = dvec(state.velocity);
+    }
+}
+
+/// The floating origin: the focus is rendered at zero, everything else around it.
+pub fn place_around_origin(
+    mut origin: ResMut<Origin>,
+    focus: Res<Focus>,
+    mut placed: Query<(&WorldPos, &mut Transform)>,
+) {
+    if let Some(at) = focus.0.and_then(|e| placed.get(e).ok()).map(|(p, _)| p.0) {
+        origin.0 = at;
+    }
+    for (position, mut transform) in &mut placed {
+        transform.translation = (position.0 - origin.0).as_vec3();
+    }
+}
+
+/// The acceleration gravity gives at `at`: the pull of every source, none from inside a body.
+pub fn gravity_at(at: DVec3, sources: impl Iterator<Item = (DVec3, Gravity)>) -> DVec3 {
+    sources
+        .map(|(center, body)| {
+            let toward = center - at;
+            let distance = toward.length().max(body.radius);
+            toward * (body.mu / (distance * distance * distance))
+        })
+        .sum()
+}
+
+/// The nearest and farthest distances of an orbit from the body's centre, from a state relative
+/// to it; no farthest when the orbit is open.
+pub fn apsides(relative: &State, mu: f64) -> (f64, Option<f64>) {
+    let r = dvec(relative.position);
+    let v = dvec(relative.velocity);
+    let h = r.cross(v);
+    let e = (v.cross(h) / mu - r / r.length()).length();
+    let a = 1.0 / (2.0 / r.length() - v.length_squared() / mu);
+    if e < 1.0 && a > 0.0 {
+        (a * (1.0 - e), Some(a * (1.0 + e)))
+    } else {
+        (h.length_squared() / mu / (1.0 + e), None)
+    }
+}
+
+/// A distance as a person reads it: metres, kilometres, then astronomical units.
+pub fn distance_text(metres: f64) -> String {
+    let metres = metres.max(0.0);
+    if metres < 10_000.0 {
+        format!("{metres:.0} m")
+    } else if metres < 1.0e9 {
+        let km = (metres / 1_000.0).round() as u64;
+        format!("{} km", thousands(km))
+    } else {
+        format!("{:.2} AU", metres / mmo_protocol::orbit::AU)
+    }
+}
+
+/// A speed: metres per second, kilometres per second, then fractions of light's.
+pub fn speed_text(metres_per_second: f64) -> String {
+    let v = metres_per_second.abs();
+    if v < 1_000.0 {
+        format!("{v:.1} m/s")
+    } else if v < 3.0e7 {
+        format!("{:.2} km/s", v / 1_000.0)
+    } else {
+        format!("{:.2} c", v / 299_792_458.0)
+    }
+}
+
+/// A duration: seconds, minutes, hours, days.
+pub fn duration_text(seconds: f64) -> String {
+    let s = seconds.max(0.0);
+    if s < 120.0 {
+        format!("{s:.0} s")
+    } else if s < 7_200.0 {
+        format!("{:.0} min", s / 60.0)
+    } else if s < 172_800.0 {
+        format!(
+            "{} h {:02} min",
+            (s / 3_600.0) as u64,
+            ((s % 3_600.0) / 60.0) as u64
+        )
+    } else {
+        format!("{:.1} days", s / 86_400.0)
+    }
+}
+
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn units_read_well() {
+        assert_eq!(distance_text(420.0), "420 m");
+        assert_eq!(distance_text(6_371_000.0), "6,371 km");
+        assert_eq!(distance_text(1.495_978_707e11), "1.00 AU");
+        assert_eq!(speed_text(7_660.0), "7.66 km/s");
+        assert_eq!(speed_text(299_792_458.0), "1.00 c");
+        assert_eq!(duration_text(5_544.0), "92 min");
+        assert_eq!(duration_text(10_000.0), "2 h 46 min");
+    }
+
+    #[test]
+    fn a_circular_orbit_has_equal_apsides() {
+        let mu: f64 = 3.986e14;
+        let r = 7.0e6;
+        let v = (mu / r).sqrt();
+        let (low, high) = apsides(
+            &state(DVec3::new(r, 0.0, 0.0), DVec3::new(0.0, 0.0, -v)),
+            mu,
+        );
+        assert!((low - r).abs() < 1.0 && (high.unwrap() - r).abs() < 1.0);
+        let (_, open) = apsides(
+            &state(DVec3::new(r, 0.0, 0.0), DVec3::new(0.0, 0.0, -2.0 * v)),
+            mu,
+        );
+        assert!(open.is_none());
+    }
+
+    #[test]
+    fn gravity_pulls_toward_the_body() {
+        let earth = Gravity {
+            mu: 3.986e14,
+            radius: 6.371e6,
+        };
+        let g = gravity_at(
+            DVec3::new(6.371e6, 0.0, 0.0),
+            std::iter::once((DVec3::ZERO, earth)),
+        );
+        assert!((g.x + 9.82).abs() < 0.01, "{g}");
+    }
+}

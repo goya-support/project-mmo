@@ -1,12 +1,12 @@
 # Builds the game in release, starts a local galaxy server if none is listening, then the game.
 # The server stops when the game window closes.
 #
-#   ./run-release.ps1              build, then play
-#   ./run-release.ps1 -SkipBuild   play the build already made
-#   ./run-release.ps1 -Clients 2   two game windows on the same galaxy
+#   ./scripts/run-release.ps1              build, then play
+#   ./scripts/run-release.ps1 -SkipBuild   play the build already made
+#   ./scripts/run-release.ps1 -Clients 2   two game windows on the same galaxy
 
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location (Join-Path $PSScriptRoot "..")
 
 $skipBuild = $false
 $clients = 1

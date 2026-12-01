@@ -1,6 +1,7 @@
 //! What is drawn over the game: the fade from black on arrival, the wake-up log of a first
 //! arrival, the probe's readouts, and the names of the worlds in view.
 
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::{ClientMessage, PlanetKind};
 
@@ -8,8 +9,11 @@ use crate::navigation::{Clickable, Destination, Hovered};
 use crate::net::Connection;
 use crate::probe::{Core, Piloting, Probe};
 use crate::sky::MainCamera;
+use crate::space::{
+    Gravity, WorldPos, WorldVel, apsides, distance_text, duration_text, speed_text, state, v3,
+};
 use crate::station::{ConstructionProgress, Station};
-use crate::system::PlanetBody;
+use crate::system::{PlanetBody, Star};
 use crate::{InGame, Screen, Session};
 
 const TEXT: Color = Color::srgb(0.85, 0.92, 1.0);
@@ -105,11 +109,18 @@ struct PlanetLabel {
 #[derive(Resource)]
 struct WakeUpDone(bool);
 
+/// The shadow under every line of the HUD, so it reads over a bright world as over black space.
+const SHADOW: Color = Color::srgba(0.0, 0.0, 0.0, 0.9);
+
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(value),
         TextFont::from_font_size(size),
         TextColor(color),
+        TextShadow {
+            offset: Vec2::splat(1.5),
+            color: SHADOW,
+        },
     )
 }
 
@@ -176,12 +187,16 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
         InGame,
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(18.0),
-            bottom: Val::Px(14.0),
+            left: Val::Px(10.0),
+            bottom: Val::Px(8.0),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(4.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
             ..default()
         },
+        // A veil behind the readouts: they sit where a world near by often fills the view.
+        BackgroundColor(Color::srgba(0.0, 0.02, 0.05, 0.72)),
         children![
             (ModeLine, text("", 14.0, ACCENT)),
             (Speed, Readout, text("", 18.0, TEXT)),
@@ -272,13 +287,13 @@ fn wake_up_log(
     session: Res<Session>,
     mut done: ResMut<WakeUpDone>,
     connection: Option<Res<Connection>>,
-    mut lines: Query<(&mut Text, &mut TextColor), With<WakeLine>>,
+    mut lines: Query<(&mut Text, &mut TextColor, &mut TextShadow), With<WakeLine>>,
 ) {
     if !session.welcome.first_arrival {
         return;
     }
     let t = since_arrival(&time, &session);
-    let Ok((mut text, mut color)) = lines.single_mut() else {
+    let Ok((mut text, mut color, mut shadow)) = lines.single_mut() else {
         return;
     };
     let current = WAKE_UP
@@ -295,8 +310,12 @@ fn wake_up_log(
                 .min((length - local) / 0.8)
                 .clamp(0.0, 1.0);
             color.0 = TEXT.with_alpha(alpha);
+            shadow.color = SHADOW.with_alpha(SHADOW.alpha() * alpha);
         }
-        None => color.0 = TEXT.with_alpha(0.0),
+        None => {
+            color.0 = TEXT.with_alpha(0.0);
+            shadow.color = SHADOW.with_alpha(0.0);
+        }
     }
     let (last_start, last_length, _) = WAKE_UP[WAKE_UP.len() - 1];
     if !done.0 && t > last_start + last_length {
@@ -307,33 +326,59 @@ fn wake_up_log(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn readouts(
-    probe: Query<(&Probe, &Transform)>,
-    planets: Query<(&PlanetBody, &Transform)>,
+    time: Res<Time>,
+    session: Res<Session>,
+    probe: Query<(&WorldPos, &WorldVel), With<Probe>>,
+    planets: Query<(&PlanetBody, &WorldPos, &WorldVel, &Gravity)>,
+    stars: Query<(&Clickable, &Gravity), With<Star>>,
     mut speed: Query<&mut Text, (With<Speed>, Without<Nearest>)>,
     mut nearest: Query<&mut Text, (With<Nearest>, Without<Speed>)>,
 ) {
-    let Ok((probe, transform)) = probe.single() else {
+    let Ok((position, velocity)) = probe.single() else {
         return;
     };
-    if let Ok(mut text) = speed.single_mut() {
-        text.0 = format!("{:>6.1} u/s", probe.velocity.length());
+    let now = session.universe_time(&time);
+    // Speed and orbit around the body whose gravity rules here.
+    let ruling = session.welcome.home.dominant(v3(position.0), now);
+    let around = ruling
+        .and_then(|i| planets.iter().find(|(p, ..)| p.1 == i))
+        .map(|(p, at, v, g)| (p.0.name.clone(), at.0, v.0, *g))
+        .or_else(|| {
+            stars
+                .single()
+                .ok()
+                .map(|(c, g)| (c.name.clone(), DVec3::ZERO, DVec3::ZERO, *g))
+        });
+    if let (Ok(mut text), Some((name, at, body_velocity, gravity))) = (speed.single_mut(), around) {
+        let relative = state(position.0 - at, velocity.0 - body_velocity);
+        let altitude = (position.0 - at).length() - gravity.radius;
+        let orbit = match apsides(&relative, gravity.mu) {
+            (periapsis, Some(apoapsis)) => format!(
+                "orbit {} - {}, {}",
+                distance_text(periapsis - gravity.radius),
+                distance_text(apoapsis - gravity.radius),
+                duration_text(mmo_protocol::orbit::period(&relative, gravity.mu).unwrap_or(0.0))
+            ),
+            (_, None) => "escaping".to_string(),
+        };
+        text.0 = format!(
+            "{} around {name}   |   altitude {}   |   {orbit}",
+            speed_text((velocity.0 - body_velocity).length()),
+            distance_text(altitude),
+        );
     }
     let closest = planets
         .iter()
-        .map(|(p, t)| {
-            (
-                p,
-                t.translation.distance(transform.translation) - p.0.radius,
-            )
-        })
+        .map(|(p, at, ..)| (p, (at.0 - position.0).length() - p.0.radius))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let (Ok(mut text), Some((planet, distance))) = (nearest.single_mut(), closest) {
         text.0 = format!(
-            "Nearest world: {} ({})  {:.0} u",
+            "Nearest world: {} ({})  {}",
             planet.0.name,
             planet.0.kind.label(),
-            distance.max(0.0)
+            distance_text(distance)
         );
     }
 }
@@ -379,13 +424,14 @@ fn planet_labels(
                 *visibility = Visibility::Inherited;
                 node.left = Val::Px(at.x - 40.0);
                 node.top = Val::Px(at.y - 22.0);
-                let distance = probe.translation.distance(transform.translation()) - body.radius;
+                let distance =
+                    probe.translation.distance(transform.translation()) as f64 - body.radius as f64;
                 let heading = destination.target == Some(label.body);
                 let wanted = format!(
-                    "{}{}  {:.0} u",
+                    "{}{}  {}",
                     if heading { "> " } else { "" },
                     body.name,
-                    distance.max(0.0)
+                    distance_text(distance)
                 );
                 if text.0 != wanted {
                     text.0 = wanted;
@@ -402,7 +448,7 @@ fn planet_labels(
 }
 
 const BUILD_KEYS: &str = "Left click: place a block   |   right click: take it off   |   right drag: turn   |   ZQSD (WASD), Space/R, Ctrl/F: move   |   wheel zoom   |   Esc or Tab: leave";
-const STRUCTURE_KEYS: &str = "Right-click a body: Move to   |   right-click empty space: build a station core   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
+const STRUCTURE_KEYS: &str = "Right-click a body: go into orbit around it   |   right-click empty space: build a station core   |   left drag to look   |   A/E (Q/E) roll   |   wheel zoom   |   Tab core";
 const CORE_KEYS: &str = "ZQSD (WASD) move where you look   |   Space or R up, Ctrl or F down (as on screen)   |   Shift faster   |   left drag to look   |   wheel zoom   |   Tab back into the structure";
 
 #[allow(clippy::too_many_arguments)]
@@ -429,16 +475,20 @@ fn show_mode(
                     construction.0.unwrap_or(0.0) * 100.0
                 ),
                 Some((body, _)) if destination.arrived => {
-                    format!("holding near {}", body.name)
+                    format!("arrived at {}", body.name)
                 }
                 Some((body, at)) => {
                     let distance = probe
                         .single()
-                        .map(|p| p.translation.distance(at.translation) - body.radius)
+                        .map(|p| p.translation.distance(at.translation) as f64 - body.radius as f64)
                         .unwrap_or(0.0);
-                    format!("moving to {}, {:.0} u", body.name, distance.max(0.0))
+                    format!(
+                        "drive engaged to {}, {}",
+                        body.name,
+                        distance_text(distance)
+                    )
                 }
-                None => "adrift: right-click a body to move to it".to_string(),
+                None => "free fall: right-click a body to go into orbit around it".to_string(),
             };
             let core = match cores.single().map(|c| c.state) {
                 Ok(crate::probe::CoreState::Returning) => "  -  core returning",
@@ -451,7 +501,7 @@ fn show_mode(
                 (Ok(p), Ok(c)) => p.translation.distance(c.translation),
                 _ => 0.0,
             };
-            format!("CORE  -  {distance:.0} u from the structure")
+            format!("CORE  -  {distance:.0} m from the structure")
         }
         Piloting::Building(station) => {
             let blocks = stations.get(station).map_or(0, |s| s.cells.len());
@@ -525,7 +575,7 @@ fn point_to_structure(
             transform.rotation = Rot2::radians(direction.y.atan2(direction.x));
             label_node.left = Val::Px(at.x - 40.0);
             label_node.top = Val::Px(at.y + 28.0);
-            let wanted = format!("structure  {distance:.0} u");
+            let wanted = format!("structure  {distance:.0} m");
             if label.0 != wanted {
                 label.0 = wanted;
             }

@@ -30,11 +30,14 @@ server and a shared protocol crate. The details live in `docs/` (start at `docs/
 - 2026-11-30: Tests run discreetly: a capture's window opens off-screen and without the focus.
 - 2026-11-25: The player must never be able to tell where up is, except in the building mode to come.
   Core mode takes the structure's up as its reference.
+- 2026-12-01: "Ultra ambitious", close to No Man's Sky: realistic gravity (orbits around bodies)
+  and realistic sizes. As the universe is shared there is no time warp: real Newtonian gravity
+  near bodies, a non-Newtonian drive between them, one universe clock (see `docs/roadmap.md`).
 - 2026-11-25: Whatever can sensibly be written in Rust is written in Rust.
 - 2026-11-25: One server instance is one galaxy. Galaxies will be linked, so a player must be able
   to move from one server to another.
-- 2026-11-25: The game must be playable with `./run-release.ps1` (it builds, starts a local server
-  and opens the game).
+- 2026-11-25: The game must be playable with `./scripts/run-release.ps1`, or `./scripts/run-release.sh` on
+  Linux (it builds, starts a local server and opens the game).
 
 ## Status
 
@@ -48,5 +51,9 @@ the view (up and down as on screen); the structure is a hull of three petals, no
 v0.1.5: station cores built with lasers, and a building mode on them (blocks placed and taken
 off, kept by the server). v0.1.6: fix, the probe no longer backs away from a station it holds
 near while blocks are placed. v0.1.7: the probe redesigned from scratch as a crystal-cut comet.
+v0.2.0: real scale and gravity (roadmap phase 1): SI units, systems at real size, Kepler orbits on
+a universe clock kept by the server, the probe falling freely under every body's gravity, the
+drive and orbit insertion ("Go into orbit around"), its predicted orbit drawn, stations on
+orbits, a floating origin. Old saves are set aside.
 
-Next: not decided yet. Blocks, mining and the payload are all open.
+Next: roadmap phase 2, planets you can approach (terrain on a cube-sphere, streamed).

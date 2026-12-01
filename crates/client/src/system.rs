@@ -1,12 +1,15 @@
-//! The player's home system: its star, its planets on their orbits, and the star's light.
+//! The player's home system at real scale: its star, its planets on their Kepler orbits around
+//! the universe clock, their orbits traced, and the star's light.
 
-use bevy::mesh::MeshBuilder;
-use bevy::mesh::TorusMeshBuilder;
+use bevy::asset::RenderAssetUsages;
+use bevy::math::DVec3;
+use bevy::mesh::{MeshBuilder, PrimitiveTopology, TorusMeshBuilder};
 use bevy::prelude::*;
+use mmo_protocol::orbit;
 use mmo_protocol::{Planet, PlanetKind};
 
 use crate::navigation::Clickable;
-use crate::probe::Probe;
+use crate::space::{Gravity, Rails, Step, WorldPos, WorldVel, dvec};
 use crate::{InGame, Screen, Session};
 
 pub struct SystemPlugin;
@@ -16,18 +19,26 @@ impl Plugin for SystemPlugin {
         app.add_systems(OnEnter(Screen::Playing), spawn_system)
             .add_systems(
                 Update,
-                (move_planets, aim_starlight).run_if(in_state(Screen::Playing)),
+                turn_planets
+                    .in_set(Step::Late)
+                    .run_if(in_state(Screen::Playing)),
+            )
+            .add_systems(
+                PostUpdate,
+                aim_starlight
+                    .after(crate::probe::follow)
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(in_state(Screen::Playing)),
             );
     }
 }
 
 #[derive(Component)]
-pub struct Star {
-    pub radius: f32,
-}
+pub struct Star;
 
+/// A planet: its description, and its index in the system.
 #[derive(Component)]
-pub struct PlanetBody(pub Planet);
+pub struct PlanetBody(pub Planet, pub usize);
 
 #[derive(Component)]
 struct Starlight;
@@ -36,27 +47,53 @@ fn rgb(c: [f32; 3]) -> Color {
     Color::linear_rgb(c[0], c[1], c[2])
 }
 
+/// A closed curve through `points`, drawn as lines.
+pub fn line_loop(points: impl IntoIterator<Item = Vec3>) -> Mesh {
+    let mut positions: Vec<Vec3> = points.into_iter().collect();
+    if let Some(first) = positions.first().copied() {
+        positions.push(first);
+    }
+    line_strip(positions)
+}
+
+/// An open curve through `points`, drawn as lines.
+pub fn line_strip(points: impl IntoIterator<Item = Vec3>) -> Mesh {
+    let positions: Vec<[f32; 3]> = points.into_iter().map(|p| p.to_array()).collect();
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::LineStrip, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
 pub fn spawn_system(
     mut commands: Commands,
     session: Res<Session>,
+    time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let system = &session.welcome.home;
+    let now = session.universe_time(&time);
     let star_color = rgb(system.star.color);
+    let star_radius = system.star.radius as f32;
 
-    // The star: drawn far brighter than white, so the bloom gives it a corona.
-    commands
+    // The star: drawn far brighter than white, so the bloom gives it a corona. Its orbits are
+    // drawn as its children, around it.
+    let star = commands
         .spawn((
             InGame,
-            Star {
+            Star,
+            Gravity {
+                mu: system.star.mu(),
                 radius: system.star.radius,
             },
             Clickable {
                 name: system.name.clone(),
-                radius: system.star.radius,
+                radius: star_radius,
             },
-            Mesh3d(meshes.add(Sphere::new(system.star.radius).mesh().ico(5).expect("fine"))),
+            WorldPos(DVec3::ZERO),
+            WorldVel(DVec3::ZERO),
+            Mesh3d(meshes.add(Sphere::new(star_radius).mesh().ico(5).expect("fine"))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: star_color,
                 emissive: star_color.to_linear() * 30.0,
@@ -66,16 +103,8 @@ pub fn spawn_system(
             Transform::default(),
         ))
         .with_children(|star| {
-            // A faint halo around it.
             star.spawn((
-                Mesh3d(
-                    meshes.add(
-                        Sphere::new(system.star.radius * 1.6)
-                            .mesh()
-                            .ico(4)
-                            .expect("fine"),
-                    ),
-                ),
+                Mesh3d(meshes.add(Sphere::new(star_radius * 1.6).mesh().ico(4).expect("fine"))),
                 MeshMaterial3d(materials.add(StandardMaterial {
                     base_color: star_color.with_alpha(0.08),
                     emissive: star_color.to_linear() * 0.6,
@@ -84,7 +113,8 @@ pub fn spawn_system(
                     ..default()
                 })),
             ));
-        });
+        })
+        .id();
 
     commands.spawn((
         InGame,
@@ -98,13 +128,13 @@ pub fn spawn_system(
     ));
 
     let orbit_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.4, 0.6, 1.0, 0.12),
+        base_color: Color::srgba(0.4, 0.6, 1.0, 0.35),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
 
-    for planet in &system.planets {
+    for (index, planet) in system.planets.iter().enumerate() {
         let color = rgb(planet.color);
         let mut material = StandardMaterial {
             base_color: color,
@@ -114,31 +144,33 @@ pub fn spawn_system(
         if planet.kind == PlanetKind::Molten {
             material.emissive = LinearRgba::rgb(1.2, 0.3, 0.05);
         }
-        let position = Vec3::from(planet.position_at(0.0));
+        let radius = planet.radius as f32;
+        let state = system.planet_state(index, now);
         commands
             .spawn((
                 InGame,
-                PlanetBody(planet.clone()),
+                PlanetBody(planet.clone(), index),
                 Clickable {
                     name: planet.name.clone(),
+                    radius,
+                },
+                Gravity {
+                    mu: planet.mu(),
                     radius: planet.radius,
                 },
-                Mesh3d(meshes.add(Sphere::new(planet.radius).mesh().ico(5).expect("fine"))),
+                Rails::Planet(index),
+                WorldPos(dvec(state.position)),
+                WorldVel(dvec(state.velocity)),
+                // Fine enough to be round from a low orbit: about 80 km between vertices.
+                Mesh3d(meshes.add(Sphere::new(radius).mesh().uv(384, 192))),
                 MeshMaterial3d(materials.add(material)),
-                Transform::from_translation(position),
+                Transform::default(),
             ))
             .with_children(|body| {
                 if planet.kind == PlanetKind::Viable {
                     // An atmosphere: the first hint that this one might be the one.
                     body.spawn((
-                        Mesh3d(
-                            meshes.add(
-                                Sphere::new(planet.radius * 1.08)
-                                    .mesh()
-                                    .ico(5)
-                                    .expect("fine"),
-                            ),
-                        ),
+                        Mesh3d(meshes.add(Sphere::new(radius * 1.015).mesh().uv(256, 128))),
                         MeshMaterial3d(materials.add(StandardMaterial {
                             base_color: Color::srgba(0.4, 0.75, 1.0, 0.18),
                             emissive: LinearRgba::rgb(0.05, 0.15, 0.3),
@@ -153,11 +185,11 @@ pub fn spawn_system(
                             meshes.add(
                                 TorusMeshBuilder {
                                     torus: Torus {
-                                        minor_radius: planet.radius * 0.45,
-                                        major_radius: planet.radius * 1.9,
+                                        minor_radius: radius * 0.45,
+                                        major_radius: radius * 1.9,
                                     },
                                     minor_resolution: 12,
-                                    major_resolution: 96,
+                                    major_resolution: 128,
                                     ..default()
                                 }
                                 .build(),
@@ -175,51 +207,44 @@ pub fn spawn_system(
                 }
             });
 
-        // The orbit, traced faintly.
-        commands.spawn((
-            InGame,
-            Mesh3d(
-                meshes.add(
-                    TorusMeshBuilder {
-                        torus: Torus {
-                            minor_radius: 0.5,
-                            major_radius: planet.orbit_radius,
-                        },
-                        minor_resolution: 4,
-                        major_resolution: 360,
-                        ..default()
-                    }
-                    .build(),
-                ),
-            ),
+        // Its orbit, traced around the star: one period, sampled.
+        let mu = system.star.mu();
+        let start = planet.orbit.elements().state(mu);
+        let period = orbit::period(&start, mu).unwrap_or(1.0);
+        let points = (0..720).map(|k| {
+            let at = orbit::propagate(&start, mu, period * k as f64 / 720.0).position;
+            dvec(at).as_vec3()
+        });
+        commands.entity(star).with_child((
+            Mesh3d(meshes.add(line_loop(points))),
             MeshMaterial3d(orbit_material.clone()),
-            Transform::default(),
         ));
     }
 }
 
-fn move_planets(
+/// Planets turn on themselves, each in its own day.
+fn turn_planets(
     time: Res<Time>,
     session: Res<Session>,
     mut planets: Query<(&PlanetBody, &mut Transform)>,
 ) {
-    let t = time.elapsed_secs_f64() - session.started;
+    let now = session.universe_time(&time);
     for (planet, mut transform) in &mut planets {
-        transform.translation = Vec3::from(planet.0.position_at(t));
-        transform.rotate_y(0.02 * time.delta_secs());
+        let turns = (now / planet.0.day).fract();
+        transform.rotation = Quat::from_rotation_y((turns * std::f64::consts::TAU) as f32);
     }
 }
 
-/// The star is a point, but a directional light aimed from it at the probe lights everything
-/// near the probe as the star would.
+/// The star is a point, but a directional light aimed from it at what the camera looks at lights
+/// everything there as the star would.
 fn aim_starlight(
-    probe: Query<&Transform, (With<Probe>, Without<Starlight>)>,
+    stars: Query<&Transform, (With<Star>, Without<Starlight>)>,
     mut light: Query<&mut Transform, With<Starlight>>,
 ) {
-    let (Ok(probe), Ok(mut light)) = (probe.single(), light.single_mut()) else {
+    let (Ok(star), Ok(mut light)) = (stars.single(), light.single_mut()) else {
         return;
     };
-    if probe.translation.length_squared() > 1.0 {
-        *light = Transform::default().looking_at(probe.translation, Vec3::Y);
-    }
+    // What the camera looks at is rendered at the origin.
+    let direction = (-star.translation).normalize_or(Vec3::NEG_Z);
+    *light = Transform::default().looking_to(direction, direction.any_orthonormal_vector());
 }

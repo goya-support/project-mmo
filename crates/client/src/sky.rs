@@ -9,8 +9,10 @@ use mmo_protocol::procgen::Rng;
 use crate::Screen;
 
 /// How far the stars are drawn: beyond every system, within the camera's far plane.
-const SKY_RADIUS: f32 = 40_000.0;
-pub const FAR_PLANE: f32 = 60_000.0;
+/// Beyond every orbit of the system (a light-week), within the camera's far plane. The projection
+/// is reversed and infinite, so depth stays precise however far this is.
+const SKY_RADIUS: f32 = 2.0e14;
+pub const FAR_PLANE: f32 = 1.0e16;
 
 pub struct SkyPlugin;
 
@@ -108,7 +110,7 @@ fn spawn_stars(
                 0
             };
             let tint = (rng.next_u64() % tints.len() as u64) as usize;
-            let size = 14.0 + brightness * 40.0;
+            let size = (14.0 + brightness * 40.0) * (SKY_RADIUS / 40_000.0);
             parent.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(materials[tint * 3 + tier].clone()),
