@@ -87,6 +87,8 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
   view.
 - `--scenario lasers` with `--capture`: a station core is being built when the picture is taken.
 - `--scenario build` with `--capture`: a station with a few blocks, seen in the building mode.
+- `--scenario grow` with `--capture`: the probe moves to a station, which then grows by 32
+  blocks; the distance between them is printed before and after, and must not change.
 - A capture opens its window off every screen and without the focus, so it never shows up over
   what you are doing.
 - `--travel` with `--capture`: the probe is sent to the nearest body two seconds in, as "Move to"

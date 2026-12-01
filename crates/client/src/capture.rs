@@ -119,13 +119,23 @@ fn travel(
         .map(|(entity, _)| entity);
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn scenario(
     time: Res<Time>,
     session: Res<Session>,
     mut wanted: ResMut<CaptureScenario>,
     mut request: ResMut<StationRequest>,
-    stations: Query<Entity, With<Station>>,
+    mut destination: ResMut<Destination>,
+    mut stations: Query<(Entity, &mut Station, &Transform)>,
+    probe: Query<&Transform, (With<Probe>, Without<Station>)>,
 ) {
+    let distance = |stations: &Query<(Entity, &mut Station, &Transform)>| match (
+        stations.iter().next(),
+        probe.single(),
+    ) {
+        (Some((_, _, station)), Ok(probe)) => station.translation.distance(probe.translation),
+        _ => f32::NAN,
+    };
     let elapsed = time.elapsed_secs_f64() - session.started;
     let Some(name) = wanted.name.clone() else {
         return;
@@ -151,8 +161,46 @@ fn scenario(
             ));
             wanted.step = 1;
         }
+        // `grow`: move to a station, then let it grow while holding near it. The probe must not
+        // back away (the distance is printed before and after).
+        ("grow", 0) if elapsed > 1.0 => {
+            request.0 = Some(StationOrder::BuildInstantly(Vec::new()));
+            wanted.step = 1;
+        }
+        ("grow", 1) => {
+            if let Some((station, _, _)) = stations.iter().next() {
+                *destination = Destination {
+                    target: Some(station),
+                    ..default()
+                };
+                wanted.step = 2;
+            }
+        }
+        ("grow", 2) if elapsed > 5.0 => {
+            println!(
+                "grow: arrived {}, distance {:.1}",
+                destination.arrived,
+                distance(&stations)
+            );
+            if let Some((_, mut station, _)) = stations.iter_mut().next() {
+                for i in 1..=8 {
+                    for cell in [IVec3::X * i, IVec3::NEG_X * i, IVec3::Y * i, IVec3::Z * i] {
+                        station.cells.insert(cell);
+                    }
+                }
+            }
+            wanted.step = 3;
+        }
+        ("grow", 3) if elapsed > 8.5 => {
+            println!(
+                "grow: arrived {}, distance {:.1}",
+                destination.arrived,
+                distance(&stations)
+            );
+            wanted.name = None;
+        }
         ("build", 1) => {
-            if let Some(station) = stations.iter().next() {
+            if let Some((station, _, _)) = stations.iter().next() {
                 request.0 = Some(StationOrder::Enter(station));
                 wanted.name = None;
             }

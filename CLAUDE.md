@@ -43,6 +43,7 @@ right-click "Move to" with an autopilot, no manual flight of the structure; the 
 hand around the structure, with an arrow on screen pointing to it. v0.1.4: the core moves along
 the view (up and down as on screen); the structure is a hull of three petals, no longer a cage.
 v0.1.5: station cores built with lasers, and a building mode on them (blocks placed and taken
-off, kept by the server).
+off, kept by the server). v0.1.6: fix, the probe no longer backs away from a station it holds
+near while blocks are placed.
 
 Next: not decided yet. Blocks, mining and the payload are all open.

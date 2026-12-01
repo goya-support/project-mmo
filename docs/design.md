@@ -25,7 +25,8 @@ sphere: it is a drop pulled backwards, round at the nose and drawn out to a poin
 - **Structure** (the default): navigation in space, with no manual flight. The player
   right-clicks something in space (a planet, the star) and picks **Move to**: the probe flies
   itself there, as fast as it can still stop in time, and holds station near it, following it
-  along its orbit. **Stop here** brings it to a halt. The view turns freely on every axis and
+  along its orbit. The distance it holds is fixed on arrival, so a station growing under the
+  player's hands does not push the probe away. **Stop here** brings it to a halt. The view turns freely on every axis and
   rolls; the probe turns its nose where it pushes.
 - **Core** (Tab): the core detaches and the player moves it by hand, locally, around the
   structure, with a simpler navigation, the one building will use. There is no inertia (it stops

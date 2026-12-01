@@ -529,8 +529,13 @@ fn fly(
             });
             let to = body_transform.translation - transform.translation;
             let distance = to.length();
-            let left = distance - Destination::standoff(body.radius);
-            if left > 1.0 {
+            // Until arrival, the standoff follows the body's size; from then on, the distance
+            // held stays what it was.
+            let standoff = destination
+                .hold
+                .unwrap_or_else(|| Destination::standoff(body.radius));
+            let left = distance - standoff;
+            if destination.hold.is_none() && left > 1.0 {
                 destination.arrived = false;
                 // As fast as it can still stop in time, within the cruising bounds.
                 let cruise = (left * 0.5).clamp(CRUISE_MIN, CRUISE_MAX);
@@ -538,8 +543,10 @@ fn fly(
                 body_velocity + to / distance * speed
             } else {
                 destination.arrived = true;
-                // Holding station: matching the body, and easing back to the standoff distance.
-                body_velocity + to / distance.max(0.01) * left * 2.0
+                destination.hold = Some(standoff);
+                // Holding station: matching the body, and easing back to the distance held.
+                body_velocity
+                    + to / distance.max(0.01) * (left * 2.0).clamp(-CRUISE_MAX, CRUISE_MAX)
             }
         }
         None => probe.velocity * (-DRIFT_DAMPING * dt).exp(),

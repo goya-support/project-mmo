@@ -45,6 +45,9 @@ pub struct Destination {
     pub target: Option<Entity>,
     /// Arrived, and holding station near it.
     pub arrived: bool,
+    /// The distance it holds, fixed on arrival: a station that grows while the player builds on
+    /// it must not push the probe away.
+    pub hold: Option<f32>,
 }
 
 impl Destination {
@@ -217,6 +220,7 @@ fn choose(
                         *destination = Destination {
                             target: Some(target),
                             arrived: false,
+                            hold: None,
                         }
                     }
                     MenuAction::Stop => *destination = Destination::default(),
