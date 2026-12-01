@@ -189,6 +189,8 @@ pub fn home_system(galaxy_seed: u64, index: u64) -> StarSystem {
             day: day_hours * 3_600.0,
             color,
             has_ring: kind == PlanetKind::GasGiant && rng.unit() < 0.7,
+            // Mixed apart from the system's stream, so older systems are drawn as they were.
+            seed: mix(mix(galaxy_seed, index), 0x7E44_A1F0 + i as u64),
         });
     }
 

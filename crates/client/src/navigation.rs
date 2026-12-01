@@ -9,6 +9,7 @@ use bevy::window::PrimaryWindow;
 use crate::probe::Piloting;
 use crate::sky::MainCamera;
 use crate::station::{ConstructionProgress, Station, StationOrder, StationRequest};
+use crate::terrain::Ground;
 use crate::{InGame, Screen};
 
 const TEXT: Color = Color::srgb(0.88, 0.92, 1.0);
@@ -48,7 +49,12 @@ pub struct Destination {
     /// The distance it holds, fixed on arrival: a station that grows while the player builds on
     /// it must not push the probe away.
     pub hold: Option<f64>,
+    /// A low orbit, just above the highest ground, rather than the usual one half a radius up.
+    pub low: bool,
 }
+
+/// How far above a world's highest ground a low orbit passes, metres.
+pub const LOW_CLEARANCE: f64 = 15_000.0;
 
 impl Destination {
     /// The radius of the orbit the drive drops the probe into around a body of this radius: half
@@ -68,6 +74,7 @@ struct ContextMenu;
 #[derive(Component, Clone, Copy)]
 enum MenuAction {
     MoveTo(Entity),
+    LowOrbit(Entity),
     Stop,
     BuildStationHere,
     EnterStation(Entity),
@@ -139,7 +146,7 @@ fn open_menu(
     windows: Query<&Window, With<PrimaryWindow>>,
     hovered: Res<Hovered>,
     destination: Res<Destination>,
-    things: Query<(&Clickable, Has<Station>)>,
+    things: Query<(&Clickable, Has<Station>, Has<Ground>)>,
     menus: Query<Entity, With<ContextMenu>>,
     piloting: Res<Piloting>,
     construction: Res<ConstructionProgress>,
@@ -158,7 +165,7 @@ fn open_menu(
         .0
         .and_then(|t| things.get(t).ok().map(|thing| (t, thing)))
     {
-        Some((target, (thing, is_station))) => {
+        Some((target, (thing, is_station, has_ground))) => {
             entries.push((
                 MenuAction::MoveTo(target),
                 if is_station {
@@ -167,6 +174,12 @@ fn open_menu(
                     format!("Go into orbit around {}", thing.name)
                 },
             ));
+            if has_ground {
+                entries.push((
+                    MenuAction::LowOrbit(target),
+                    format!("Go into low orbit around {}", thing.name),
+                ));
+            }
             if is_station {
                 entries.push((
                     MenuAction::EnterStation(target),
@@ -228,8 +241,14 @@ fn choose(
                     MenuAction::MoveTo(target) => {
                         *destination = Destination {
                             target: Some(target),
-                            arrived: false,
-                            hold: None,
+                            ..default()
+                        }
+                    }
+                    MenuAction::LowOrbit(target) => {
+                        *destination = Destination {
+                            target: Some(target),
+                            low: true,
+                            ..default()
                         }
                     }
                     MenuAction::Stop => *destination = Destination::default(),

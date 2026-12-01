@@ -2,14 +2,17 @@
 //! the universe clock, their orbits traced, and the star's light.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::mesh::{MeshBuilder, PrimitiveTopology, TorusMeshBuilder};
 use bevy::prelude::*;
 use mmo_protocol::orbit;
+use mmo_protocol::terrain::Terrain;
 use mmo_protocol::{Planet, PlanetKind};
 
+use crate::atmosphere::Atmospheres;
 use crate::navigation::Clickable;
 use crate::space::{Gravity, Rails, Step, WorldPos, WorldVel, dvec};
+use crate::terrain::Ground;
 use crate::{InGame, Screen, Session};
 
 pub struct SystemPlugin;
@@ -71,6 +74,7 @@ pub fn spawn_system(
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut atmospheres: Atmospheres,
 ) {
     let system = &session.welcome.home;
     let now = session.universe_time(&time);
@@ -136,76 +140,87 @@ pub fn spawn_system(
 
     for (index, planet) in system.planets.iter().enumerate() {
         let color = rgb(planet.color);
-        let mut material = StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.85,
-            ..default()
-        };
-        if planet.kind == PlanetKind::Molten {
-            material.emissive = LinearRgba::rgb(1.2, 0.3, 0.05);
-        }
         let radius = planet.radius as f32;
         let state = system.planet_state(index, now);
-        commands
-            .spawn((
-                InGame,
-                PlanetBody(planet.clone(), index),
-                Clickable {
-                    name: planet.name.clone(),
-                    radius,
-                },
-                Gravity {
-                    mu: planet.mu(),
-                    radius: planet.radius,
-                },
-                Rails::Planet(index),
-                WorldPos(dvec(state.position)),
-                WorldVel(dvec(state.velocity)),
-                // Fine enough to be round from a low orbit: about 80 km between vertices.
-                Mesh3d(meshes.add(Sphere::new(radius).mesh().uv(384, 192))),
-                MeshMaterial3d(materials.add(material)),
-                Transform::default(),
-            ))
-            .with_children(|body| {
-                if planet.kind == PlanetKind::Viable {
-                    // An atmosphere: the first hint that this one might be the one.
-                    body.spawn((
-                        Mesh3d(meshes.add(Sphere::new(radius * 1.015).mesh().uv(256, 128))),
-                        MeshMaterial3d(materials.add(StandardMaterial {
-                            base_color: Color::srgba(0.4, 0.75, 1.0, 0.18),
-                            emissive: LinearRgba::rgb(0.05, 0.15, 0.3),
-                            alpha_mode: AlphaMode::Add,
-                            ..default()
-                        })),
-                    ));
-                }
-                if planet.has_ring {
-                    body.spawn((
-                        Mesh3d(
-                            meshes.add(
-                                TorusMeshBuilder {
-                                    torus: Torus {
-                                        minor_radius: radius * 0.45,
-                                        major_radius: radius * 1.9,
-                                    },
-                                    minor_resolution: 12,
-                                    major_resolution: 128,
-                                    ..default()
-                                }
-                                .build(),
-                            ),
+        let mut body = commands.spawn((
+            InGame,
+            PlanetBody(planet.clone(), index),
+            Clickable {
+                name: planet.name.clone(),
+                radius,
+            },
+            Gravity {
+                mu: planet.mu(),
+                radius: planet.radius,
+            },
+            Rails::Planet(index),
+            WorldPos(dvec(state.position)),
+            WorldVel(dvec(state.velocity)),
+            Transform::default(),
+            Visibility::default(),
+        ));
+        match Terrain::of(planet) {
+            // Its ground, streamed in chunks (see terrain.rs), coloured vertex by vertex.
+            Some(terrain) => {
+                let ground = materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    perceptual_roughness: 0.9,
+                    // Lava glows a little on the night side.
+                    emissive: if planet.kind == PlanetKind::Molten {
+                        LinearRgba::rgb(0.12, 0.03, 0.0)
+                    } else {
+                        LinearRgba::BLACK
+                    },
+                    // The skirts under the chunks' edges face either way.
+                    cull_mode: None,
+                    ..default()
+                });
+                body.insert(Ground::new(terrain, ground));
+            }
+            // A gas giant is all clouds: a smooth sphere.
+            None => {
+                body.insert((
+                    Mesh3d(meshes.add(Sphere::new(radius).mesh().uv(384, 192))),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: color,
+                        perceptual_roughness: 0.85,
+                        ..default()
+                    })),
+                ));
+            }
+        }
+        let air = atmospheres.add(planet, &mut meshes);
+        body.with_children(|body| {
+            for shell in air {
+                body.spawn(shell);
+            }
+            if planet.has_ring {
+                body.spawn((
+                    Mesh3d(
+                        meshes.add(
+                            TorusMeshBuilder {
+                                torus: Torus {
+                                    minor_radius: radius * 0.45,
+                                    major_radius: radius * 1.9,
+                                },
+                                minor_resolution: 12,
+                                major_resolution: 128,
+                                ..default()
+                            }
+                            .build(),
                         ),
-                        MeshMaterial3d(materials.add(StandardMaterial {
-                            base_color: color.mix(&Color::WHITE, 0.4).with_alpha(0.55),
-                            alpha_mode: AlphaMode::Blend,
-                            perceptual_roughness: 1.0,
-                            ..default()
-                        })),
-                        Transform::from_rotation(Quat::from_rotation_x(0.35))
-                            .with_scale(Vec3::new(1.0, 0.03, 1.0)),
-                    ));
-                }
-            });
+                    ),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: color.mix(&Color::WHITE, 0.4).with_alpha(0.55),
+                        alpha_mode: AlphaMode::Blend,
+                        perceptual_roughness: 1.0,
+                        ..default()
+                    })),
+                    Transform::from_rotation(Quat::from_rotation_x(0.35))
+                        .with_scale(Vec3::new(1.0, 0.03, 1.0)),
+                ));
+            }
+        });
 
         // Its orbit, traced around the star: one period, sampled.
         let mu = system.star.mu();
@@ -230,9 +245,15 @@ fn turn_planets(
 ) {
     let now = session.universe_time(&time);
     for (planet, mut transform) in &mut planets {
-        let turns = (now / planet.0.day).fract();
-        transform.rotation = Quat::from_rotation_y((turns * std::f64::consts::TAU) as f32);
+        transform.rotation = planet_spin(&planet.0, now).as_quat();
     }
+}
+
+/// How far a planet has turned on itself at universe time `now`: in 64 bits, as its ground is
+/// placed by it to the centimetre.
+pub fn planet_spin(planet: &Planet, now: f64) -> DQuat {
+    let turns = (now / planet.day).fract();
+    DQuat::from_rotation_y(turns * std::f64::consts::TAU)
 }
 
 /// The star is a point, but a directional light aimed from it at what the camera looks at lights

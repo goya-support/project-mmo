@@ -21,7 +21,8 @@ universe cannot: every player lives on the same clock. So, as in Elite Dangerous
    distances (astronomical units, kilometres), positions in 64-bit floats with a floating origin,
    Kepler orbits on the universe clock, the probe under the gravity of every body, the drive and
    orbit insertion, the predicted orbit drawn, stations on orbits of their own.
-2. **Planets you can approach.** Terrain generated from the seed on a cube-sphere with levels of
-   detail, streamed in chunks as the probe nears; atmospheres seen from space.
+2. **Planets you can approach** (v0.3.0, done). Terrain generated from the seed on a cube-sphere
+   with levels of detail, streamed in chunks as the probe nears; atmospheres seen from space;
+   a low orbit just above the highest ground.
 3. **Landing.** Flight through an atmosphere, the surface at walking scale, the probe set down.
 4. **Moons, belts, more bodies**, and the server taking authority over movement.

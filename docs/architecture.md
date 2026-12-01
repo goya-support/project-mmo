@@ -4,7 +4,7 @@ Everything is Rust, in one Cargo workspace:
 
 | Crate | Path | Role |
 |---|---|---|
-| `mmo-protocol` | `crates/protocol` | Messages between client and server, the orbital mechanics (`orbit.rs`) and the procedural generation (`procgen.rs`) both sides share. Depends on neither Bevy nor tokio. |
+| `mmo-protocol` | `crates/protocol` | Messages between client and server, the orbital mechanics (`orbit.rs`), the procedural generation (`procgen.rs`) and the planets' ground (`terrain.rs`) both sides share. Depends on neither Bevy nor tokio. |
 | `mmo-server` | `crates/server` | The galaxy server, on **tokio**. One process is one galaxy. |
 | `mmo-client` | `crates/client` | The game, on **Bevy 0.19**. |
 
@@ -70,6 +70,17 @@ See [roadmap.md](roadmap.md) for why. In short:
   durations are written.
 - `system.rs`: the star, the planets on their Kepler orbits (traced), turning in their own day,
   and the star's light (a directional light aimed from the star at what the camera looks at).
+- `terrain.rs`: the planets' ground, streamed. Each planet is a cube blown up into a sphere, each
+  face a quadtree of chunks (32 quads a side) that split near the camera and merge far from it,
+  down to vertices about 12 m apart. Chunks are built on the async task pool from
+  `mmo_protocol::terrain`, shown once built (a chunk stays until its four children are all
+  ready, so there is never a hole), coloured per vertex (seas, beaches, forests and steppes,
+  rock, snow), skirted against cracks, and placed in 64 bits from the planet's turning frame.
+  `Ground` on a planet is what the probe collides with and what the HUD's altitude is above.
+- `atmosphere.rs` and `atmosphere.wgsl`: each planet's air, a material whose shader follows the
+  view ray through a shell of exponentially thinning air (single scattering, 12 steps, measured
+  from the ray's nearest point to the centre so it stays precise from AUs away). Two shells: the
+  outer one drawn while the camera is outside the air, the inner one (inside out) while within.
 - `trace.rs`: the probe's predicted orbit around the body whose gravity rules, drawn in orange
   (closed or escaping), hidden while the drive carries it.
 - `probe.rs`: the probe (structure with thrusters, core, payload), its fall under gravity, the drive toward

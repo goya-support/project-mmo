@@ -14,6 +14,7 @@ use crate::space::{
 };
 use crate::station::{ConstructionProgress, Station};
 use crate::system::{PlanetBody, Star};
+use crate::terrain::Ground;
 use crate::{InGame, Screen, Session};
 
 const TEXT: Color = Color::srgb(0.85, 0.92, 1.0);
@@ -331,7 +332,14 @@ fn readouts(
     time: Res<Time>,
     session: Res<Session>,
     probe: Query<(&WorldPos, &WorldVel), With<Probe>>,
-    planets: Query<(&PlanetBody, &WorldPos, &WorldVel, &Gravity)>,
+    planets: Query<(
+        &PlanetBody,
+        &WorldPos,
+        &WorldVel,
+        &Gravity,
+        Option<&Ground>,
+        &Transform,
+    )>,
     stars: Query<(&Clickable, &Gravity), With<Star>>,
     mut speed: Query<&mut Text, (With<Speed>, Without<Nearest>)>,
     mut nearest: Query<&mut Text, (With<Nearest>, Without<Speed>)>,
@@ -344,16 +352,24 @@ fn readouts(
     let ruling = session.welcome.home.dominant(v3(position.0), now);
     let around = ruling
         .and_then(|i| planets.iter().find(|(p, ..)| p.1 == i))
-        .map(|(p, at, v, g)| (p.0.name.clone(), at.0, v.0, *g))
+        .map(|(p, at, v, g, ground, turn)| {
+            // Above the ground under the probe where there is ground, above the sea on a sea.
+            let below = ground.map(|ground| {
+                ground.height(turn.rotation.as_dquat().inverse() * (position.0 - at.0))
+            });
+            (p.0.name.clone(), at.0, v.0, *g, below)
+        })
         .or_else(|| {
             stars
                 .single()
                 .ok()
-                .map(|(c, g)| (c.name.clone(), DVec3::ZERO, DVec3::ZERO, *g))
+                .map(|(c, g)| (c.name.clone(), DVec3::ZERO, DVec3::ZERO, *g, None))
         });
-    if let (Ok(mut text), Some((name, at, body_velocity, gravity))) = (speed.single_mut(), around) {
+    if let (Ok(mut text), Some((name, at, body_velocity, gravity, below))) =
+        (speed.single_mut(), around)
+    {
         let relative = state(position.0 - at, velocity.0 - body_velocity);
-        let altitude = (position.0 - at).length() - gravity.radius;
+        let altitude = (position.0 - at).length() - gravity.radius - below.unwrap_or(0.0);
         let orbit = match apsides(&relative, gravity.mu) {
             (periapsis, Some(apoapsis)) => format!(
                 "orbit {} - {}, {}",

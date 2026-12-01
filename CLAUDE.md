@@ -54,6 +54,9 @@ near while blocks are placed. v0.1.7: the probe redesigned from scratch as a cry
 v0.2.0: real scale and gravity (roadmap phase 1): SI units, systems at real size, Kepler orbits on
 a universe clock kept by the server, the probe falling freely under every body's gravity, the
 drive and orbit insertion ("Go into orbit around"), its predicted orbit drawn, stations on
-orbits, a floating origin. Old saves are set aside.
+orbits, a floating origin. Old saves are set aside. v0.3.0: planets you can approach (roadmap
+phase 2): ground from each planet's seed on a cube-sphere, streamed in chunks with levels of
+detail, seas, biomes and snow on the viable world; atmospheres drawn by a shader; "Go into low
+orbit around", 15 km above the highest ground; the probe collides with the relief.
 
-Next: roadmap phase 2, planets you can approach (terrain on a cube-sphere, streamed).
+Next: the user's pivot (character in a future ISS, the project renamed), after they test v0.3.0.

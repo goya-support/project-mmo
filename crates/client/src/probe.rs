@@ -22,13 +22,14 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 
-use crate::navigation::{Clickable, Destination};
+use crate::navigation::{Clickable, Destination, LOW_CLEARANCE};
 use crate::net::Connection;
 use crate::shapes::{bezier, blade, crystal, hexagon, swell};
 use crate::sky::MainCamera;
 use crate::space::{
     Focus, Gravity, Step, WorldPos, WorldVel, dvec, gravity_at, place_around_origin, state,
 };
+use crate::terrain::Ground;
 use crate::{InGame, Screen, Session};
 
 /// The drive: how much of the distance left it covers each second (so a planet an astronomical
@@ -576,7 +577,16 @@ fn fly(
     view: Res<ProbeView>,
     mut destination: ResMut<Destination>,
     sources: Query<(&WorldPos, &Gravity), Without<Probe>>,
-    targets: Query<(&WorldPos, &WorldVel, &Clickable, Option<&Gravity>), Without<Probe>>,
+    targets: Query<
+        (
+            &WorldPos,
+            &WorldVel,
+            &Clickable,
+            Option<&Gravity>,
+            Option<&Ground>,
+        ),
+        Without<Probe>,
+    >,
     mut probe: Query<(&mut Probe, &mut WorldPos, &mut WorldVel, &mut Transform)>,
 ) {
     let Ok((mut probe, mut position, mut velocity, mut transform)) = probe.single_mut() else {
@@ -595,16 +605,24 @@ fn fly(
     let mut push = DVec3::ZERO;
     match target {
         // Travelling: the drive, toward the point where the orbit (or the holding) begins.
-        Some((body_at, body_velocity, body, pull)) if !destination.arrived => {
+        Some((body_at, body_velocity, body, pull, ground)) if !destination.arrived => {
             let rel = position.0 - body_at.0;
-            let arrive_at = match pull {
-                Some(pull) => Destination::orbit_radius(pull.radius),
-                None => STATION_STANDOFF + body.radius as f64,
+            let (arrive_at, surface) = match (pull, ground) {
+                (Some(pull), Some(ground)) if destination.low => (
+                    pull.radius + ground.terrain.max_height() + LOW_CLEARANCE,
+                    pull.radius,
+                ),
+                (Some(pull), _) => (Destination::orbit_radius(pull.radius), pull.radius),
+                (None, _) => (STATION_STANDOFF + body.radius as f64, 0.0),
             };
             let goal = body_at.0 + rel.normalize_or(DVec3::X) * arrive_at;
             let to_goal = goal - position.0;
             let left = to_goal.length();
-            if left > (arrive_at * 0.002).max(20.0) {
+            // Near enough: a small share of the way, and of the height above the ground.
+            let near_enough = (arrive_at * 0.002)
+                .min((arrive_at - surface) * 0.05)
+                .max(20.0);
+            if left > near_enough {
                 probe.driving = true;
                 let speed = (left * DRIVE_RATE).clamp(DRIVE_MIN, DRIVE_MAX);
                 velocity.0 = body_velocity.0 + to_goal / left * speed;
@@ -630,7 +648,7 @@ fn fly(
             }
         }
         // Alongside a station: the thrusters keep the probe there.
-        Some((body_at, body_velocity, body, None)) => {
+        Some((body_at, body_velocity, body, None, _)) => {
             let to = body_at.0 - position.0;
             let hold = destination
                 .hold
@@ -787,15 +805,27 @@ fn push_out(
 #[allow(clippy::type_complexity)]
 fn collide(
     mut probe: Query<(&mut WorldPos, &mut WorldVel), With<Probe>>,
-    bodies: Query<(&WorldPos, &WorldVel, &Gravity), Without<Probe>>,
+    bodies: Query<(&WorldPos, &WorldVel, &Gravity, Option<&Ground>, &Transform), Without<Probe>>,
 ) {
     let Ok((mut position, mut velocity)) = probe.single_mut() else {
         return;
     };
+    let at = position.0;
+    // On a world with ground, the ground under the probe; elsewhere the body's sphere.
+    let surface = |center: DVec3, body: &Gravity, ground: Option<&Ground>, turn: Quat| match ground
+    {
+        Some(ground) => {
+            let local = turn.as_dquat().inverse() * (at - center);
+            ground.terrain.radius + ground.height(local)
+        }
+        None => body.radius,
+    };
     push_out(
         &mut position.0,
         &mut velocity.0,
-        bodies.iter().map(|(p, v, g)| (p.0, v.0, g.radius + 10.0)),
+        bodies
+            .iter()
+            .map(|(p, v, g, ground, t)| (p.0, v.0, surface(p.0, g, ground, t.rotation) + 10.0)),
     );
 }
 

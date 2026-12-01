@@ -32,7 +32,7 @@ Flying the structure (there is no manual flight):
 
 | Input | Action |
 |---|---|
-| Right click on a planet or the star | menu: **Go into orbit around** it (the drive carries the probe there and drops it on a circular orbit), or **Stop here** |
+| Right click on a planet or the star | menu: **Go into orbit around** it (the drive carries the probe there and drops it on a circular orbit half a radius up), **Go into low orbit around** it (15 km above its highest ground, where its relief streams in), or **Stop here** |
 | Left drag | turn the view, on its own axes: there is no fixed up |
 | A / E on AZERTY (Q / E on QWERTY) | roll the view |
 | Wheel | camera distance |
@@ -43,7 +43,7 @@ Right-click menu, flying the structure:
 
 | On | Entries |
 |---|---|
-| a planet or the star | Go into orbit around it |
+| a planet or the star | Go into orbit around it; a planet with ground: Go into low orbit around it |
 | a station core | Move to, Build on this station |
 | empty space | Build a station core here (ten seconds of construction) |
 | anything, while travelling | Stop here |
@@ -96,5 +96,8 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
   what you are doing.
 - `--scenario orbit` with `--capture`: the probe is put on a circular orbit around the viable
   world, half a radius up; its altitude is printed at 2 s and near 9 s, and must hold.
+- `--scenario low-orbit` with `--capture`: the same, 15 km above the viable world's highest
+  ground, looking ahead at the horizon; the altitude above the ground and the number of chunks
+  of ground on screen are printed.
 - `--travel` with `--capture`: the probe is sent to the nearest body two seconds in, as "Move to"
   would.

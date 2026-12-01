@@ -6,12 +6,13 @@
 
 pub mod orbit;
 pub mod procgen;
+pub mod terrain;
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -198,6 +199,8 @@ pub struct Planet {
     /// Linear RGB.
     pub color: [f32; 3],
     pub has_ring: bool,
+    /// What its ground is shaped from (see [`terrain`]).
+    pub seed: u64,
 }
 
 impl Planet {

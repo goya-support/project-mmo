@@ -1,6 +1,7 @@
 // A release build opens no console window beside the game on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod atmosphere;
 mod capture;
 mod hud;
 mod menu;
@@ -12,6 +13,7 @@ mod sky;
 mod space;
 mod station;
 mod system;
+mod terrain;
 mod trace;
 
 use bevy::prelude::*;
@@ -117,6 +119,8 @@ fn main() {
             space::SpacePlugin,
             station::StationPlugin,
             trace::TracePlugin,
+            terrain::TerrainPlugin,
+            atmosphere::AtmospherePlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();

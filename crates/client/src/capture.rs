@@ -6,11 +6,12 @@
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 
-use crate::navigation::{Clickable, Destination};
+use crate::navigation::{Clickable, Destination, LOW_CLEARANCE};
 use crate::probe::{Core, CoreState, CoreView, Piloting, Probe};
 use crate::space::{Gravity, WorldPos, WorldVel};
 use crate::station::{Station, StationOrder, StationRequest};
 use crate::system::PlanetBody;
+use crate::terrain::{Chunk, Ground};
 use crate::{Screen, Session};
 use bevy::math::DVec3;
 use mmo_protocol::PlanetKind;
@@ -215,21 +216,37 @@ fn scenario(
 
 /// `--scenario orbit`: the probe put on a circular orbit around the viable world, half a radius
 /// up, its altitude printed as it goes round: gravity alone must keep it there.
+/// `--scenario low-orbit`: the same, just above the highest ground, looking at the horizon, with
+/// how many chunks of ground are shown printed too.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn orbit_scenario(
     time: Res<Time>,
     session: Res<Session>,
     mut wanted: ResMut<CaptureScenario>,
     mut destination: ResMut<Destination>,
     mut view: ResMut<crate::probe::ProbeView>,
-    planets: Query<(Entity, &PlanetBody, &WorldPos, &WorldVel, &Gravity), Without<Probe>>,
+    planets: Query<
+        (
+            Entity,
+            &PlanetBody,
+            &WorldPos,
+            &WorldVel,
+            &Gravity,
+            Option<&Ground>,
+        ),
+        Without<Probe>,
+    >,
     mut probe: Query<(&mut WorldPos, &mut WorldVel), With<Probe>>,
+    chunks: Query<&ViewVisibility, With<Chunk>>,
 ) {
-    if wanted.name.as_deref() != Some("orbit") {
-        return;
-    }
+    let low = match wanted.name.as_deref() {
+        Some("orbit") => false,
+        Some("low-orbit") => true,
+        _ => return,
+    };
     let elapsed = time.elapsed_secs_f64() - session.started;
-    let Some((entity, _, at, velocity, gravity)) = planets
+    let Some((entity, _, at, velocity, gravity, ground)) = planets
         .iter()
         .find(|(_, p, ..)| p.0.kind == PlanetKind::Viable)
     else {
@@ -241,7 +258,10 @@ fn orbit_scenario(
     let altitude = (position.0 - at.0).length() - gravity.radius;
     match wanted.step {
         0 if elapsed > 1.0 => {
-            let r = gravity.radius * 1.5;
+            let r = match ground {
+                Some(ground) if low => gravity.radius + ground.terrain.max_height() + LOW_CLEARANCE,
+                _ => gravity.radius * 1.5,
+            };
             let out = DVec3::new(0.3, 0.2, 1.0).normalize();
             position.0 = at.0 + out * r;
             let along = DVec3::Y.cross(out).normalize();
@@ -249,10 +269,15 @@ fn orbit_scenario(
             *destination = Destination {
                 target: Some(entity),
                 arrived: true,
-                hold: None,
+                low,
+                ..default()
             };
-            // Looking past the probe at the planet's limb.
-            let down = (-out + along * 0.9).normalize().as_vec3();
+            // Looking past the probe at the planet's limb; low, ahead at the horizon.
+            let down = if low {
+                (-out * 0.12 + along).normalize().as_vec3()
+            } else {
+                (-out + along * 0.9).normalize().as_vec3()
+            };
             view.rotation = Transform::default()
                 .looking_to(down, along.as_vec3())
                 .rotation;
@@ -270,6 +295,10 @@ fn orbit_scenario(
                 "orbit: altitude {:.1} km at {elapsed:.1} s",
                 altitude / 1000.0
             );
+            if low {
+                let shown = chunks.iter().filter(|v| v.get()).count();
+                println!("orbit: {shown} chunks of ground in view");
+            }
             wanted.step = 3;
         }
         _ => {}
