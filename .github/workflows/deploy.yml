@@ -1,0 +1,84 @@
+name: Deploy
+
+# Builds the galaxy server (Linux, musl) and the browser game (wasm), then puts them online with
+# deploy/deploy.sh, on the machine named by the DEPLOY_SERVER variable (root@primo-ideas.xyz when
+# unset). The first run also sets the machine up (deploy/setup.sh, idempotent). See docs/deploy.md.
+#
+# Needs one secret: DEPLOY_SSH_KEY, a private SSH key whose public half is in the machine's
+# /root/.ssh/authorized_keys. Started by hand (Actions, Deploy, Run workflow) or by a push to main.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  BINARYEN_VERSION: "129"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DEPLOY_SERVER: ${{ vars.DEPLOY_SERVER || 'root@primo-ideas.xyz' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the secret
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The DEPLOY_SSH_KEY secret is missing (Settings, Secrets and variables, Actions)."
+            exit 1
+          fi
+
+      - name: Rust targets
+        run: rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown
+
+      # The CLI must be the exact version of the crate in Cargo.lock.
+      - name: wasm-bindgen and wasm-opt
+        run: |
+          v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          mkdir -p "$HOME/tools"
+          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "$HOME/tools" --strip-components=1
+          curl -sSfL "https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VERSION/binaryen-version_$BINARYEN_VERSION-x86_64-linux.tar.gz" \
+            | tar -xz -C "$HOME/tools"
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+          echo "$HOME/tools/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: deploy-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            deploy-${{ hashFiles('**/Cargo.lock') }}-
+            deploy-
+
+      - name: Build
+        run: |
+          wasm-bindgen --version
+          wasm-opt --version
+          ./deploy/deploy.sh --build-only
+
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 15 "${DEPLOY_SERVER##*@}" >> ~/.ssh/known_hosts
+
+      - name: Upload, set up, install, check
+        run: ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
