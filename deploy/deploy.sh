@@ -6,6 +6,8 @@
 #   ./deploy/deploy.sh --server root@goya.support             build, upload, install, check
 #   ./deploy/deploy.sh --server root@goya.support --skip-build upload what was built last time
 #   ./deploy/deploy.sh --build-only                          build and pack, upload nothing
+#   --setup                                                   run deploy/setup.sh there first
+#                                                             (idempotent; what GitHub does)
 #
 # The machine is always named on the command line, never written here. The game is served at
 # https://<host>/project-mmo/ (--web-path changes where it is checked).
@@ -17,6 +19,7 @@ key="$HOME/.ssh/id_ed25519"
 web_path=/project-mmo
 skip_build=false
 build_only=false
+setup=false
 while (($#)); do
     case "$1" in
         --server) shift; server="$1" ;;
@@ -24,6 +27,7 @@ while (($#)); do
         --web-path) shift; web_path="$1" ;;
         --skip-build) skip_build=true ;;
         --build-only) build_only=true ;;
+        --setup) setup=true ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -66,7 +70,7 @@ fi
 say "staging"
 rm -rf "$stage"
 mkdir -p "$stage/web"
-cp deploy/install.sh "$stage/"
+cp deploy/install.sh deploy/setup.sh "$stage/"
 cp target/x86_64-unknown-linux-musl/release/mmo-server "$stage/"
 cp -r crates/client/web/. "$stage/web/"
 wasm-bindgen --target web --no-typescript --out-dir "$stage/web" --out-name mmo-client \
@@ -99,6 +103,7 @@ rm -rf /tmp/project-mmo-deploy
 mkdir -p /tmp/project-mmo-deploy
 tar -xzf /tmp/project-mmo-deploy.tar.gz -C /tmp/project-mmo-deploy
 cd /tmp/project-mmo-deploy
+if [ '"$setup"' = true ]; then sh setup.sh; fi
 sh install.sh
 rm -rf /tmp/project-mmo-deploy /tmp/project-mmo-deploy.tar.gz'
 

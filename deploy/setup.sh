@@ -17,14 +17,29 @@
 set -eu
 
 NAME=project-mmo
-PORT=8082
+PORT=${PORT:-8082}
 HOME_DIR=/home/$NAME
 WEB_DIR=/var/www/html/$NAME
 UNIT=/etc/systemd/system/$NAME.service
 CONF=/etc/apache2/$NAME.conf
-VHOST=/etc/apache2/sites-available/000-default-le-ssl.conf
 DRY=false
 [ "${1:-}" = "--dry-run" ] && DRY=true
+# The TLS virtual host: VHOST=... when given, else goya.support's, else the one enabled site that
+# listens on 443 (as certbot leaves it: <domain>-le-ssl.conf).
+if [ -z "${VHOST:-}" ]; then
+    VHOST=/etc/apache2/sites-available/000-default-le-ssl.conf
+    if [ ! -f "$VHOST" ]; then
+        found=$(grep -l "<VirtualHost[^>]*:443" /etc/apache2/sites-enabled/* 2>/dev/null || true)
+        [ "$(echo "$found" | grep -c .)" = 1 ] || {
+            echo "error: cannot tell which virtual host serves HTTPS; give it as VHOST=/etc/apache2/sites-available/<file>" >&2
+            echo "candidates: ${found:-none}" >&2; exit 1; }
+        VHOST=$(readlink -f "$found")
+    fi
+fi
+[ -f "$VHOST" ] || { echo "error: $VHOST does not exist" >&2; exit 1; }
+if [ ! -f "/etc/systemd/system/$NAME.service" ] && command -v ss >/dev/null && ss -ltn | grep -q "127.0.0.1:$PORT \|\*:$PORT \|0.0.0.0:$PORT "; then
+    echo "error: port $PORT is taken on this machine; run again with PORT=<a free port>" >&2; exit 1
+fi
 
 say() { echo "==> $1"; }
 run() { if $DRY; then echo "    would: $*"; else "$@"; fi; }
