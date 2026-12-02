@@ -24,6 +24,20 @@ The virtual host was backed up beside itself before the Include was added
 (`000-default-le-ssl.conf.before-project-mmo.<date>`), and Apache's configuration tested before
 the reload.
 
+### On another machine (primo-ideas.xyz)
+
+`deploy/deploy.sh` takes any host: the address it checks is `https://<host>/project-mmo/`. Only
+`setup.sh` knew goya.support's virtual host; it now takes `VHOST=` (the TLS virtual host to add
+the Include to) and `PORT=` (8082 by default), and when goya.support's file is missing it uses the
+one enabled site listening on 443. It refuses a port already taken.
+
+```bash
+scp deploy/setup.sh root@primo-ideas.xyz:/tmp/
+ssh root@primo-ideas.xyz 'sh /tmp/setup.sh --dry-run'   # read what it would do
+ssh root@primo-ideas.xyz 'sh /tmp/setup.sh'
+./deploy/deploy.sh --server root@primo-ideas.xyz
+```
+
 ## Deploying
 
 ```bash
