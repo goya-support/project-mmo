@@ -26,6 +26,13 @@ cargo run --release -p mmo-client -- --server 127.0.0.1:7777
 The galaxy is saved in `data/<galaxy id>.json`. Delete that file to start the galaxy over. A file
 from before v0.4.0 is set aside on its own (renamed `*.old-<time>.json`): the galaxy starts over.
 
+## In the browser
+
+The game also runs in the browser (WebGL2): online at https://goya.support/project-mmo/, or
+locally from the deployment's build (`./deploy/deploy.sh --build-only`, then serve
+`target/deploy/web` over HTTP with a server running on 7777; a page served from `localhost` plays
+on `ws://127.0.0.1:7777/ws`). See [deploy.md](deploy.md).
+
 ## Controls
 
 Aboard the station:

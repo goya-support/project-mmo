@@ -40,8 +40,6 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "bevy_input_focus",
     "bevy_picking",
     "ui_picking",
-    # `--capture`: a screenshot saved as PNG.
-    "png",
     # The sky's map of the Milky Way.
     "jpeg",
     # The player's character: a glTF model, its animations.
@@ -51,4 +49,25 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "gltf_animation",
     # A glTF scene is spawned through reflection: its components' types must be registered.
     "reflect_auto_register",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# `--capture` saves its screenshot as PNG.
+bevy = { version = "0.19.1", default-features = false, features = ["png"] }
+# The WebSocket to the server, on a thread of its own (the browser has its own WebSocket).
+tungstenite.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# In the browser: WebGL2, the canvas in the page.
+bevy = { version = "0.19.1", default-features = false, features = ["webgl2", "web"] }
+wasm-bindgen = "0.2.130"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = [
+    "CloseEvent",
+    "Event",
+    "Location",
+    "MessageEvent",
+    "UrlSearchParams",
+    "WebSocket",
+    "Window",
 ] }

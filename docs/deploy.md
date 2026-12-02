@@ -1,0 +1,57 @@
+# Deployment
+
+The game is online at **https://goya.support/project-mmo/**: the browser build (wasm, WebGL2) and
+its galaxy server, on the same machine as star-racer, set up the same way (see
+`../star-racer/docs/deploy.md`). Asked for by the user on 2026-12-02: "deploy sur le modèle de
+../star-racer [...] vers goya.support, on accède au wasm sur goya.support/project-mmo".
+
+## On the machine
+
+Set up once by `deploy/setup.sh` (run as root; idempotent, `--dry-run` says what it would do):
+
+```text
+project-mmo user, /home/project-mmo            the server's home; the galaxy's save in data/
+/home/project-mmo/mmo-server                   the server (a static musl binary)
+/etc/systemd/system/project-mmo.service        on 127.0.0.1:8082 only (star-racer has 8081)
+/var/www/html/project-mmo/                     the page, the bindings, the module
+/etc/apache2/project-mmo.conf                  /project-mmo/ws carried to 8082, the files served
+000-default-le-ssl.conf                        one Include line, after star-racer's and before
+                                               the site's own proxy (whose ProxyPass / would
+                                               otherwise take /project-mmo)
+```
+
+The virtual host was backed up beside itself before the Include was added
+(`000-default-le-ssl.conf.before-project-mmo.<date>`), and Apache's configuration tested before
+the reload.
+
+## Deploying
+
+```bash
+./deploy/deploy.sh --server root@goya.support
+```
+
+It builds the server for `x86_64-unknown-linux-musl` (linked by rust-lld, `.cargo/config.toml`) and
+the client for `wasm32-unknown-unknown` with the `web` profile (size first: one codegen unit, fat
+LTO, about 13 minutes from cold), makes the JavaScript bindings with `wasm-bindgen` (the version of
+`Cargo.lock`), shrinks the module with `wasm-opt` (35 MB down to 29 MB), uploads, and runs
+`deploy/install.sh` as root on the machine. That replaces the server binary and the web directory
+and restarts the service, nothing else: the galaxy's save is kept. Then it fetches the page, the
+module (it must be served as `application/wasm`) and `/project-mmo/ws` back.
+
+`--skip-build` uploads what was built last time; `--build-only` builds and packs without uploading.
+
+## The network
+
+The server speaks WebSocket only (one JSON message per text frame), to the browser and the native
+game alike. Deployed, it listens on the loopback, and Apache carries
+`wss://goya.support/project-mmo/ws` to it. A page finds its server beside itself
+(`wss://<host>/<its directory>/ws`); served from `localhost` it uses `ws://127.0.0.1:7777/ws`, and
+`?server=` in its address overrides both. The native game speaks plain `ws://` only for now, so it
+plays on a local server.
+
+## Day to day
+
+```sh
+systemctl status project-mmo
+journalctl -u project-mmo -f
+```

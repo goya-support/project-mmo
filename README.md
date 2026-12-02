@@ -10,4 +10,6 @@ A block-building space sandbox: you wake up as a probe in a star system of your 
 ./scripts/run-release.ps1      # Windows
 ```
 
+Play in the browser: https://goya.support/project-mmo/
+
 See [docs/](docs/README.md).

@@ -6,6 +6,7 @@ one galaxy.
 
 - [Architecture](architecture.md): the workspace, the client, the server, the protocol.
 - [Building and running](running.md): how to build, test and play locally.
+- [Deployment](deploy.md): the browser build online at https://goya.support/project-mmo/.
 - [Game design](design.md): the lore, the station, the first minutes.
 - [Galaxies](galaxies.md): one server per galaxy, and how galaxies will link.
 - [Roadmap](roadmap.md): real scale and real gravity, and what comes next.

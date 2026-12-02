@@ -1,0 +1,5 @@
+# Cross-compiling the server to Linux musl (a static binary that needs nothing on the machine it
+# is deployed to). rust-lld ships with the toolchain, so no C cross-linker is needed (as in
+# star-racer). See docs/deploy.md.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

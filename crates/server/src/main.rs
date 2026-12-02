@@ -1,9 +1,13 @@
 //! A galaxy server: one running instance is one galaxy.
 //!
-//! It accepts players over TCP and remembers, in `data/<galaxy id>.json`, where each one stands
-//! aboard Everlasting Encounter and which quests they have done.
+//! It accepts players over WebSocket (one JSON message per text frame; the native game and the
+//! browser speak it alike) and remembers, in `data/<galaxy id>.json`, where each one stands aboard
+//! Everlasting Encounter and which quests they have done.
 //!
-//!     mmo-server [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
+//!     mmo-server [--host 0.0.0.0] [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
+//!
+//! Deployed, it listens on the loopback only (`--host 127.0.0.1`), behind Apache, which carries
+//! `wss://<host>/project-mmo/ws` to it (docs/deploy.md).
 
 mod galaxy;
 
@@ -13,16 +17,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use futures_util::{SinkExt, StreamExt};
 use mmo_protocol::{
     ClientMessage, DEFAULT_PORT, PROTOCOL_VERSION, ServerMessage, decode, encode, is_valid_name,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
+use tokio_tungstenite::tungstenite::Message;
 
 use galaxy::Galaxy;
 
 struct Options {
+    host: String,
     port: u16,
     galaxy_id: String,
     seed: u64,
@@ -31,6 +37,7 @@ struct Options {
 
 fn options() -> Result<Options> {
     let mut options = Options {
+        host: "0.0.0.0".into(),
         port: DEFAULT_PORT,
         galaxy_id: "galaxy-0".into(),
         seed: 0x5EED_0001,
@@ -40,6 +47,7 @@ fn options() -> Result<Options> {
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--host" => options.host = value()?,
             "--port" => options.port = value()?.parse()?,
             "--galaxy-id" => options.galaxy_id = value()?,
             "--seed" => options.seed = value()?.parse()?,
@@ -74,10 +82,10 @@ async fn main() -> Result<()> {
         }
     });
 
-    let listener = TcpListener::bind(("0.0.0.0", options.port))
+    let listener = TcpListener::bind((options.host.as_str(), options.port))
         .await
-        .with_context(|| format!("listening on port {}", options.port))?;
-    println!("listening on port {}", options.port);
+        .with_context(|| format!("listening on {}:{}", options.host, options.port))?;
+    println!("listening on {}:{} (WebSocket)", options.host, options.port);
 
     loop {
         tokio::select! {
@@ -99,15 +107,28 @@ async fn main() -> Result<()> {
     }
 }
 
+/// One player's connection: a WebSocket, whatever path it was asked on (Apache forwards `/ws`).
 async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>>) -> Result<()> {
     stream.set_nodelay(true)?;
-    let (read, mut write) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
+    let socket = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio_tungstenite::accept_async(stream),
+    )
+    .await
+    .context("no WebSocket handshake in time")?
+    .context("not a WebSocket")?;
+    let (mut write, mut read) = socket.split();
 
-    let hello = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
-        .await
-        .context("no hello in time")??
-        .context("closed before hello")?;
+    // The first text frame says who is there.
+    let hello = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), read.next())
+            .await
+            .context("no hello in time")?
+            .context("closed before hello")??;
+        if let Message::Text(text) = frame {
+            break text;
+        }
+    };
     let name = match decode::<ClientMessage>(&hello)? {
         ClientMessage::Hello { protocol, name } => {
             let refusal = if protocol != PROTOCOL_VERSION {
@@ -121,7 +142,7 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
             };
             if let Some(reason) = refusal {
                 write
-                    .write_all(encode(&ServerMessage::Rejected { reason }).as_bytes())
+                    .send(Message::text(encode(&ServerMessage::Rejected { reason })))
                     .await?;
                 return Ok(());
             }
@@ -141,11 +162,18 @@ async fn serve(stream: TcpStream, address: SocketAddr, galaxy: Arc<Mutex<Galaxy>
         }
     );
     write
-        .write_all(encode(&ServerMessage::Welcome(Box::new(welcome))).as_bytes())
+        .send(Message::text(encode(&ServerMessage::Welcome(Box::new(
+            welcome,
+        )))))
         .await?;
 
-    while let Some(line) = lines.next_line().await? {
-        match decode::<ClientMessage>(&line) {
+    while let Some(frame) = read.next().await {
+        let text = match frame {
+            Ok(Message::Text(text)) => text,
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(_) => continue,
+        };
+        match decode::<ClientMessage>(&text) {
             Ok(ClientMessage::Moved { place }) => galaxy.lock().await.moved(&name, place),
             Ok(ClientMessage::QuestDone { quest }) => {
                 println!("{address}: {name} completed quest {quest}");

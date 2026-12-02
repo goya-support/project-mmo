@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project MMO</title>
+  <style>
+    /* The game's canvas fills the page (Window::fit_canvas_to_parent). */
+    html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #000; }
+    canvas { display: block; outline: none; }
+    /* Until the game draws: the module downloading and compiling, then the browser compiling the
+       shaders, which holds the page still on a first visit. The ring turns on the compositor, so
+       it keeps turning meanwhile. */
+    #loading {
+      position: fixed; inset: 0; z-index: 5;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+      background: #04060a; color: #e0eaff; font: 600 22px/1.2 system-ui, sans-serif;
+      letter-spacing: 4px; text-align: center; transition: opacity 0.5s;
+    }
+    #loading.gone { opacity: 0; pointer-events: none; }
+    #loading span { max-width: 360px; font: 400 14px/1.45 system-ui, sans-serif; letter-spacing: 0; color: #8b97a8; }
+    #loading .ring {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 3px solid rgba(90, 215, 255, 0.2); border-top-color: #5ad7ff;
+      animation: turn 0.9s linear infinite;
+    }
+    @keyframes turn { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="ring"></div>
+    ÉTERNELLE RENCONTRE
+    <span>Chargement. La première visite prend un moment : le jeu prépare ses graphismes.</span>
+  </div>
+  <script type="module">
+    import init from "./mmo-client.js";
+
+    // The loading screen goes once the game has drawn a second of frames in a row.
+    const loading = document.getElementById("loading");
+    let smooth = 0;
+    let last = performance.now();
+    const watch = (now) => {
+      const running = document.querySelector("canvas") && now - last < 100;
+      smooth = running ? smooth + 1 : 0;
+      last = now;
+      if (smooth >= 60) {
+        loading.classList.add("gone");
+        setTimeout(() => loading.remove(), 600);
+        return;
+      }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+
+    // A right click turns the view: the browser's own menu must not open over the game.
+    document.addEventListener("contextmenu", (event) => event.preventDefault());
+
+    init().catch((error) => {
+      // winit leaves the event loop by throwing; that is not a failure.
+      if (!String(error).includes("Using exceptions for control flow")) throw error;
+    });
+  </script>
+</body>
+</html>

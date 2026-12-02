@@ -78,10 +78,14 @@ const CALLSIGNS: &[&str] = &[
 ];
 
 fn random_name() -> String {
+    // The clock as a seed: the browser has no `SystemTime`, but has its own.
+    #[cfg(not(target_arch = "wasm32"))]
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(1);
+    #[cfg(target_arch = "wasm32")]
+    let seed = (js_sys::Date::now() * 1000.0) as u64 ^ (js_sys::Math::random() * 1e9) as u64;
     let mut rng = Rng::new(seed);
     format!("{}-{}", rng.pick(CALLSIGNS), 10 + rng.next_u64() % 990)
 }

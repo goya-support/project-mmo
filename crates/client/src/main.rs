@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod atmosphere;
+#[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod hud;
 mod journal;
@@ -44,8 +45,39 @@ pub struct Session {
 #[derive(Component)]
 pub struct InGame;
 
+/// Where a page finds its server: beside itself, `wss://<host>/<its directory>/ws`, which the web
+/// server carries to the game server; on a development machine (`localhost`, `127.0.0.1`), the
+/// local server's plain `ws://`. `?server=` in the page's address overrides both.
+#[cfg(target_arch = "wasm32")]
+fn page_server() -> String {
+    let Some(location) = web_sys::window().map(|w| w.location()) else {
+        return DEFAULT_SERVER.to_string();
+    };
+    if let Ok(search) = location.search()
+        && let Ok(params) = web_sys::UrlSearchParams::new_with_str(&search)
+        && let Some(server) = params.get("server")
+    {
+        return server;
+    }
+    let host = location.host().unwrap_or_default();
+    let hostname = location.hostname().unwrap_or_default();
+    if hostname == "localhost" || hostname == "127.0.0.1" || hostname.is_empty() {
+        return DEFAULT_SERVER.to_string();
+    }
+    let path = location.pathname().unwrap_or_default();
+    let directory = path.rsplit_once('/').map_or("", |(before, _)| before);
+    let secure = location.protocol().is_ok_and(|p| p == "https:");
+    format!(
+        "{}://{host}{directory}/ws",
+        if secure { "wss" } else { "ws" }
+    )
+}
+
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
     let mut server = DEFAULT_SERVER.to_string();
+    #[cfg(target_arch = "wasm32")]
+    let mut server = page_server();
     let mut auto_connect = false;
     let mut capture = None;
     let mut scenario = None;
@@ -73,6 +105,8 @@ fn main() {
 
     let mut window = Window {
         title: format!("Project MMO v{}", env!("CARGO_PKG_VERSION")),
+        // In the browser: the canvas fills the page.
+        fit_canvas_to_parent: true,
         ..default()
     };
     // A capture runs out of sight: off every screen and without taking the focus, so it never
@@ -82,21 +116,34 @@ fn main() {
         window.position = bevy::window::WindowPosition::At(IVec2::new(-20_000, -20_000));
     }
 
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(window),
-            ..default()
-        }))
-        .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(ServerAddress(server))
-        .insert_resource(menu::AutoConnect(auto_connect || capture.is_some()))
-        .insert_resource(capture::Capture(capture))
+    let auto_connect = auto_connect || capture.is_some();
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(window),
+                ..default()
+            })
+            // Every asset is inside the binary: nothing to ask the web server for, not even a
+            // `.meta` beside it.
+            .set(AssetPlugin {
+                meta_check: bevy::asset::AssetMetaCheck::Never,
+                ..default()
+            }),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    app.insert_resource(capture::Capture(capture))
         .insert_resource(capture::CaptureScenario {
             name: scenario,
             step: 0,
         })
+        .add_plugins(capture::CapturePlugin);
+    #[cfg(target_arch = "wasm32")]
+    let _ = (capture, scenario);
+    app.insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(ServerAddress(server))
+        .insert_resource(menu::AutoConnect(auto_connect))
         .add_systems(Startup, use_full_font)
-        .add_plugins(capture::CapturePlugin)
         .init_state::<Screen>()
         .add_plugins((
             sky::SkyPlugin,

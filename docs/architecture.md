@@ -10,8 +10,10 @@ Everything is Rust, in one Cargo workspace:
 
 ## Protocol (v0.4, version 5)
 
-TCP, one JSON object per line (`encode`/`decode` in `mmo-protocol`). JSON was chosen so the messages
-stay readable while they change every week; it will move to a binary encoding once they settle.
+WebSocket, one JSON object per text frame (`encode`/`decode` in `mmo-protocol`), for the browser
+and the native game alike (see [deploy.md](deploy.md#the-network)). JSON was chosen so the
+messages stay readable while they change every week; it will move to a binary encoding once they
+settle.
 `PROTOCOL_VERSION` is checked at the handshake.
 
 1. Client → `Hello { protocol, name }`
@@ -60,8 +62,9 @@ See [roadmap.md](roadmap.md) for why. In short:
 
 - `main.rs`: the app, the `Screen` state (`Menu`, `Playing`), the `Session` resource, and the
   font (DejaVu Sans, for the accents French needs).
-- `net.rs`: the connection on two threads (one reads, one writes) that exchange with the game
-  through channels, so no frame ever waits on the network.
+- `net.rs`: the WebSocket to the server. Natively, a thread holds it and trades messages with the
+  game through channels; in the browser, the page's `WebSocket` calls back into a queue. No frame
+  ever waits on the network.
 - `menu.rs`: the name field (pre-filled at random), the button to come aboard, and the reading of
   server messages on every screen.
 - `sky.rs` and `milkyway.wgsl`: the camera (HDR, bloom, no tone mapping) and the sky: NASA's map
