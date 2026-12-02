@@ -70,6 +70,11 @@ third-person character (a CC0 test model) walks and runs on the deck under artif
 ZQSD; the deck faces away from the Sun, under the real Milky Way (NASA's star map, oriented
 exactly); on arrival a brief message and a journal quest lead along glowing chevrons to the
 player's ship on the spaceport, about 100 m away; the server keeps where each player stands and
-the quests they have done.
+the quests they have done. v0.5.0: the station twice as large and better looking (a cabin with
+bed and desk, the promenade with trees, benches and kiosks under a glass roof, the boarding
+gallery, a 132 m spaceport with four ships, lofted hulls, and the giant station outside: habitat
+rings, lit spires, solar arrays); glitches fixed (walls flickering at their foot, holes over
+doorways, the Sun lighting the deck from beneath, the camera going through ceilings, the marker
+over the HUD and the arrival message).
 
 Next: the ship's control (the user's next step); the project's name (probably "Big Rip").

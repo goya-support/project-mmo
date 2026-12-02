@@ -1,11 +1,9 @@
-//! The player's home system at real scale: its star, its planets on their Kepler orbits around
-//! the universe clock, their orbits traced, and the star's light.
+//! The solar system at real scale: the Sun, its planets on their Kepler orbits around the
+//! universe clock, turning in their own day, and the Sun's light.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::math::{DQuat, DVec3};
-use bevy::mesh::{MeshBuilder, PrimitiveTopology, TorusMeshBuilder};
+use bevy::mesh::{MeshBuilder, TorusMeshBuilder};
 use bevy::prelude::*;
-use mmo_protocol::orbit;
 use mmo_protocol::terrain::Terrain;
 use mmo_protocol::{Planet, PlanetKind};
 
@@ -50,24 +48,6 @@ fn rgb(c: [f32; 3]) -> Color {
     Color::linear_rgb(c[0], c[1], c[2])
 }
 
-/// A closed curve through `points`, drawn as lines.
-pub fn line_loop(points: impl IntoIterator<Item = Vec3>) -> Mesh {
-    let mut positions: Vec<Vec3> = points.into_iter().collect();
-    if let Some(first) = positions.first().copied() {
-        positions.push(first);
-    }
-    line_strip(positions)
-}
-
-/// An open curve through `points`, drawn as lines.
-pub fn line_strip(points: impl IntoIterator<Item = Vec3>) -> Mesh {
-    let positions: Vec<[f32; 3]> = points.into_iter().map(|p| p.to_array()).collect();
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Mesh::new(PrimitiveTopology::LineStrip, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-}
-
 pub fn spawn_system(
     mut commands: Commands,
     session: Res<Session>,
@@ -81,9 +61,8 @@ pub fn spawn_system(
     let star_color = rgb(system.star.color);
     let star_radius = system.star.radius as f32;
 
-    // The star: drawn far brighter than white, so the bloom gives it a corona. Its orbits are
-    // drawn as its children, around it.
-    let star = commands
+    // The star: drawn far brighter than white, so the bloom gives it a corona.
+    commands
         .spawn((
             InGame,
             Star,
@@ -113,8 +92,7 @@ pub fn spawn_system(
                     ..default()
                 })),
             ));
-        })
-        .id();
+        });
 
     commands.spawn((
         InGame,
@@ -122,17 +100,20 @@ pub fn spawn_system(
         DirectionalLight {
             color: star_color,
             illuminance: 9_000.0,
+            // The station's hull stands between the Sun and its deck: without shadows the Sun
+            // would light everything aboard from beneath.
+            shadow_maps_enabled: true,
             ..default()
         },
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: 3,
+            first_cascade_far_bound: 40.0,
+            maximum_distance: 400.0,
+            ..default()
+        }
+        .build(),
         Transform::default(),
     ));
-
-    let orbit_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.4, 0.6, 1.0, 0.35),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
 
     for (index, planet) in system.planets.iter().enumerate() {
         let color = rgb(planet.color);
@@ -213,19 +194,6 @@ pub fn spawn_system(
                 ));
             }
         });
-
-        // Its orbit, traced around the star: one period, sampled.
-        let mu = system.star.mu();
-        let start = planet.orbit.elements().state(mu);
-        let period = orbit::period(&start, mu).unwrap_or(1.0);
-        let points = (0..720).map(|k| {
-            let at = orbit::propagate(&start, mu, period * k as f64 / 720.0).position;
-            dvec(at).as_vec3()
-        });
-        commands.entity(star).with_child((
-            Mesh3d(meshes.add(line_loop(points))),
-            MeshMaterial3d(orbit_material.clone()),
-        ));
     }
 }
 

@@ -407,7 +407,12 @@ pub fn follow_camera(
     let mut distance = rig.distance;
     while distance > 0.6 {
         let at = target + back * distance;
-        if at.y > 4.0 || deck.walkable(at.x, at.z, 0.2) {
+        // In a room, under its ceiling, above its floor: not inside a wall, a roof or the deck.
+        let inside = deck
+            .room_at(at.x, at.z)
+            .is_some_and(|room| at.y < room.ceiling - 0.25 && at.y > 0.15)
+            && deck.on_deck(at.x, at.z, 0.25);
+        if inside {
             break;
         }
         distance -= 0.25;

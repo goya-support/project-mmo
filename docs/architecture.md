@@ -71,8 +71,9 @@ See [roadmap.md](roadmap.md) for why. In short:
 - `space.rs`: real-scale space: `WorldPos`/`WorldVel`, the floating origin and its `Focus`, bodies
   on `Rails` (planets, and the station), `Gravity` sources, the frame's order (`Step`), and how
   distances, speeds and durations are written (kept for the ship's flight).
-- `system.rs`: the Sun, the planets on their Kepler orbits (traced), turning in their own day,
-  and the Sun's light (a directional light aimed from it at what the camera looks at).
+- `system.rs`: the Sun, the planets on their Kepler orbits, turning in their own day, and the
+  Sun's light (a directional light aimed from it at what the camera looks at, casting shadows
+  within 400 m: the station's hull keeps the Sun off its deck).
 - `terrain.rs`: the planets' ground, streamed. Each planet is a cube blown up into a sphere, each
   face a quadtree of chunks (32 quads a side) that split near the camera and merge far from it,
   down to vertices about 12 m apart. Chunks are built on the async task pool from
@@ -83,16 +84,32 @@ See [roadmap.md](roadmap.md) for why. In short:
   view ray through a shell of exponentially thinning air (single scattering, 12 steps, measured
   from the ray's nearest point to the centre so it stays precise from AUs away). Two shells: the
   outer one drawn while the camera is outside the air, the inner one (inside out) while within.
-- `station.rs`: Everlasting Encounter. Its walkable deck is a grid of 2 m cells (`Deck`): rooms
-  rasterized into floor cells, walls built where floor meets hull, a force field where it meets
-  open space; `Deck::walkable` keeps a body on the deck and off the ship, `Deck::path` finds the
-  way (breadth first) that the glowing chevrons mark. The station is on rails at the L2 point
-  (`mmo_protocol::sol::station_state`) and turned each frame so its up points away from the Sun.
-  Its ship, its lights, its outside (spine, modules, solar wings) are built from boxes.
+- `station/`: Everlasting Encounter.
+  - `deck.rs`: the walkable deck, a grid of 2 m cells. Rooms (`ROOMS`: cabin, corridor,
+    promenade, boarding gallery, spaceport), each with its ceiling, its roof (solid or glass) and
+    its style; the control tower carved out of the spaceport; the force field at its mouth; the
+    props (`props()`) and the ships on their pads (`PADS`). `Deck::walkable` keeps a body on the
+    deck and clear of what stands on it, `Deck::on_deck` and `Deck::room_at` keep the camera
+    inside a room, `Deck::path` finds the way (breadth first, round obstacles) that the glowing
+    chevrons mark.
+  - `build.rs`: the insides as two meshes, one painted (lit, coloured per vertex), one glowing
+    (unlit, for the bloom): floors in each room's style (planks, plates, tiles, the hangar's lanes
+    and pads), panelled walls with a baseboard standing off them (no flicker) and a band of
+    light, walls continued over doorways into lower rooms, ceilings with light panels, glass
+    roofs in a lattice of beams, the props (planters with trees, benches, kiosks, the map's
+    pillar, containers, the cabin's bed and desk).
+  - `ship.rs`: ships lofted through rounded cross-sections (smooth normals), with wings, fins,
+    nacelles, legs, a ramp, glowing engines: the player's explorer, haulers, a shuttle.
+  - `outside.rs`: what is seen of the giant station from its deck: the hull the deck is set in,
+    two habitat rings over a kilometre across (turning slowly), spires lit window by window,
+    solar arrays.
+  - `mod.rs`: the station on rails at the L2 point, turned each frame so its up points away from
+    the Sun; its materials, its lights (spread over each room, off the roofs' beams), the guide
+    chevrons, the boarding ring, the force field.
 - `player.rs`: the player: a child of the station, in its frame; walking (2.6 m/s) and running
   (8 m/s) with ZQSD (physical keys, so WASD on QWERTY), jumping, gravity along the station's down,
   collisions axis by axis so walls slide; the third-person camera (mouse look while the cursor is
-  held, pulled in when a wall is behind); the model (Quaternius' CC0 "Man", embedded in the
+  held, pulled in so it stays inside a room, under its ceiling); the model (Quaternius' CC0 "Man", embedded in the
   binary) and its idle, walk, run and jump animations; where they stand, sent about once a second.
 - `journal.rs`: the quests: the first, "Rejoindre votre vaisseau", done at the foot of the ship's
   ramp and told to the server.

@@ -100,10 +100,10 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
                 TEXT
             ),
             text(
-                format!(
-                    "{} personne(s) sont passées à bord",
-                    session.welcome.players
-                ),
+                match session.welcome.players {
+                    1 => "Vous êtes le premier à bord".to_string(),
+                    n => format!("{n} personnes sont passées à bord"),
+                },
                 12.0,
                 FAINT
             ),
@@ -382,8 +382,9 @@ fn quest_done_message(
 
 /// The marker on where the active quest leads, with its distance; kept at the screen's edge when
 /// the place is off screen or behind.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn waypoint(
+    time: Res<Time>,
     journal: Option<Res<Journal>>,
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
@@ -411,7 +412,18 @@ fn waypoint(
         *visibility = Visibility::Hidden;
         return;
     };
-    *visibility = Visibility::Inherited;
+    // Not while the objective's message is up: they would overlap.
+    let message_up = journal
+        .as_ref()
+        .and_then(|j| j.added_at)
+        .is_some_and(|added| {
+            time.elapsed_secs_f64() - added < OBJECTIVE_HOLD + OBJECTIVE_FADE * 0.5
+        });
+    *visibility = if message_up {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
     let world = station.transform_point(target + Vec3::Y * 1.5);
     let size = window.size();
     let ahead = eye.forward().dot(world - eye.translation()) > 0.0;
@@ -420,8 +432,8 @@ fn waypoint(
         // Behind: mirrored, and pushed to the bottom edge.
         at = Vec2::new(size.x - at.x, size.y);
     }
-    let margin = 40.0;
-    at = at.clamp(Vec2::splat(margin), size - Vec2::splat(margin));
+    // Kept inside the screen, clear of the lines along its top and bottom.
+    at = at.clamp(Vec2::new(60.0, 110.0), size - Vec2::new(60.0, 70.0));
     node.left = Val::Px(at.x - 120.0);
     node.top = Val::Px(at.y - 14.0);
     node.width = Val::Px(240.0);

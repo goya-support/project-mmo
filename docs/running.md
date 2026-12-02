@@ -64,4 +64,6 @@ The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
 - `--scenario sky`: the view tilted up at the night sky.
 - `--scenario journal`: the journal open.
 - `--scenario board`: the player runs the guided way from the arrival point to the ship; the time
-  it took and the quest's completion are printed (about 13 s).
+  it took and the quest's completion are printed (about 18 s).
+- `--scenario at:x,z,yaw,pitch,distance`: the player placed at `(x, z)` on the deck (metres),
+  facing `yaw`, the view tilted by `pitch` at `distance` metres: any spot, for a picture.

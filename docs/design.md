@@ -26,10 +26,14 @@ come.
 - Its deck faces away from the Sun, so aboard it is always night: through the open ceiling the
   Milky Way, as the real sky shows it from there (the map is oriented exactly, in the ecliptic
   frame the whole game uses).
-- Today's walkable part (v0.4.0, basic on purpose): crew quarters where a player first arrives, a
-  corridor, an observation hall, a second corridor, and the spaceport, open to space behind a force
-  field, where the player's ship waits on its pad. About 100 m from the arrival point to the
-  ship's ramp.
+- Today's walkable part (v0.5.0, still basic): the player's cabin (bed, desk, a glass roof), a
+  corridor, the promenade under a glass roof (planters with trees, benches, kiosks, the map's
+  pillar), the boarding gallery, and the spaceport, 132 m by 100 m and 32 m high, open to space
+  behind a force field: four pads, the player's explorer among a shuttle and two haulers, the
+  control tower in its corner, containers along the walls. About 140 m from the arrival point to
+  the ship's ramp: under a minute at a walk.
+- Around the deck stands the rest of the giant station: two habitat rings more than a kilometre
+  across, turning slowly, spires lit window by window, solar arrays far out.
 
 ## The first minutes
 

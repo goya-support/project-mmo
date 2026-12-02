@@ -92,7 +92,7 @@ fn scenario(
     };
     match (wanted.name.as_deref(), wanted.step) {
         (Some("port"), 0) if elapsed > 1.0 => {
-            transform.translation = Vec3::new(4.0, 0.0, -84.0);
+            transform.translation = Vec3::new(4.0, 0.0, -114.0);
             player.heading = 0.0;
             rig.yaw = 0.25;
             rig.pitch = -0.12;
@@ -100,9 +100,24 @@ fn scenario(
             wanted.step = 1;
         }
         (Some("sky"), 0) if elapsed > 1.0 => {
-            transform.translation = Vec3::new(6.0, 0.0, -36.0);
+            transform.translation = Vec3::new(6.0, 0.0, -50.0);
             rig.pitch = 0.85;
             rig.distance = 3.0;
+            wanted.step = 1;
+        }
+        (Some(name), 0) if name.starts_with("at:") && elapsed > 1.0 => {
+            // `at:x,z,yaw,pitch,distance`: the player placed there, the view set so.
+            let v: Vec<f32> = name[3..]
+                .split(',')
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            if v.len() == 5 {
+                transform.translation = Vec3::new(v[0], 0.0, v[1]);
+                player.heading = v[2];
+                rig.yaw = v[2];
+                rig.pitch = v[3];
+                rig.distance = v[4];
+            }
             wanted.step = 1;
         }
         (Some("journal"), 0) if elapsed > 1.0 => {
