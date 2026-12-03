@@ -1,59 +1,55 @@
 # Deployment
 
-The game is online at **https://goya.support/project-mmo/**: the browser build (wasm, WebGL2) and
-its galaxy server, on the same machine as star-racer, set up the same way (see
-`../star-racer/docs/deploy.md`). Asked for by the user on 2026-12-02: "deploy sur le modèle de
-../star-racer [...] vers goya.support, on accède au wasm sur goya.support/project-mmo".
+The game is online at **https://primo-ideas.xyz/project-mmo/**: the browser build (wasm, WebGL2)
+and its galaxy server, on the machine that serves primo-ideas.xyz (a Scaleway instance, Ubuntu,
+Apache). It is deployed by GitHub Actions on every push to `main`: the user has no other machine
+than a phone (2026-12-03). The first plan, goya.support beside star-racer (2026-12-02), was never
+installed; the scripts still know its layout.
+
+## From GitHub
+
+`.github/workflows/deploy.yml` builds on GitHub's runners and runs
+`deploy/deploy.sh --skip-build --setup` against `root@primo-ideas.xyz`. It starts on every push to
+`main`, or by hand (Actions, Deploy, Run workflow); a deployment takes 10 to 15 minutes with the
+build cache, about 25 from cold. It needs:
+
+- the secret `DEPLOY_SSH_KEY` (Settings, Secrets and variables, Actions): a private SSH key, pasted
+  whole, whose public half is in `/root/.ssh/authorized_keys` on the machine, and in
+  `/root/.ssh/instance_keys` too: Scaleway rewrites `authorized_keys` at every boot from the
+  project's keys and that file (`scw-fetch-ssh-keys`);
+- optionally the variable `DEPLOY_SERVER`, `root@primo-ideas.xyz` when unset.
+
+The job prints the key's fingerprint and checks the SSH connection before uploading; a refusal
+shows the key offered (compare it with `ssh-keygen -lf /root/.ssh/authorized_keys` there). The
+user has two Scaleway machines: the key belongs on the one that answers for primo-ideas.xyz
+(151.115.84.170), whose public address is not on its network interface (`curl -4 ifconfig.me`).
 
 ## On the machine
 
-Set up once by `deploy/setup.sh` (run as root; idempotent, `--dry-run` says what it would do):
+Set up by `deploy/setup.sh` (as root, idempotent; `--dry-run` says what it would do), which the
+workflow runs before every install:
 
 ```text
 project-mmo user, /home/project-mmo            the server's home; the galaxy's save in data/
 /home/project-mmo/mmo-server                   the server (a static musl binary)
-/etc/systemd/system/project-mmo.service        on 127.0.0.1:8082 only (star-racer has 8081)
+/etc/systemd/system/project-mmo.service        on 127.0.0.1:8082 only (PORT= changes it)
 /var/www/html/project-mmo/                     the page, the bindings, the module
 /etc/apache2/project-mmo.conf                  /project-mmo/ws carried to 8082, the files served
-000-default-le-ssl.conf                        one Include line, after star-racer's and before
-                                               the site's own proxy (whose ProxyPass / would
-                                               otherwise take /project-mmo)
+mod_proxy, mod_proxy_http                      enabled if off (the site served files only)
+000-default-le-ssl.conf                        one Include line (VHOST= names another file),
+                                               before any `ProxyPass /` of the site
 ```
 
-The virtual host was backed up beside itself before the Include was added
-(`000-default-le-ssl.conf.before-project-mmo.<date>`), and Apache's configuration tested before
-the reload.
+The virtual host is backed up beside itself before the Include is added
+(`000-default-le-ssl.conf.before-project-mmo.<date>`; on primo-ideas.xyz, 20261203-213810), and
+Apache's configuration is tested before the reload, put back if refused, the refusal shown.
 
-### On another machine (primo-ideas.xyz)
+## Deploying by hand
 
-`deploy/deploy.sh` takes any host: the address it checks is `https://<host>/project-mmo/`. Only
-`setup.sh` knew goya.support's virtual host; it now takes `VHOST=` (the TLS virtual host to add
-the Include to) and `PORT=` (8082 by default), and when goya.support's file is missing it uses the
-one enabled site listening on 443. It refuses a port already taken.
+From a machine with the toolchain, the targets, `wasm-bindgen` and `wasm-opt`:
 
 ```bash
-scp deploy/setup.sh root@primo-ideas.xyz:/tmp/
-ssh root@primo-ideas.xyz 'sh /tmp/setup.sh --dry-run'   # read what it would do
-ssh root@primo-ideas.xyz 'sh /tmp/setup.sh'
-./deploy/deploy.sh --server root@primo-ideas.xyz
-```
-
-### From GitHub (no machine needed)
-
-`.github/workflows/deploy.yml` builds everything on GitHub's runners and deploys with
-`deploy/deploy.sh --skip-build --setup`: the machine is set up on the first run (setup.sh is
-idempotent), then the build installed and checked. It runs on every push to `main`, or by hand
-(Actions, Deploy, Run workflow). It needs:
-
-- the secret `DEPLOY_SSH_KEY` (Settings, Secrets and variables, Actions): a private SSH key whose
-  public half is in `/root/.ssh/authorized_keys` on the machine;
-- optionally the variable `DEPLOY_SERVER` (same page, Variables tab), `root@primo-ideas.xyz` when
-  unset.
-
-## Deploying
-
-```bash
-./deploy/deploy.sh --server root@goya.support
+./deploy/deploy.sh --server root@primo-ideas.xyz --setup
 ```
 
 It builds the server for `x86_64-unknown-linux-musl` (linked by rust-lld, `.cargo/config.toml`) and
@@ -62,15 +58,17 @@ LTO, about 13 minutes from cold), makes the JavaScript bindings with `wasm-bindg
 `Cargo.lock`), shrinks the module with `wasm-opt` (35 MB down to 29 MB), uploads, and runs
 `deploy/install.sh` as root on the machine. That replaces the server binary and the web directory
 and restarts the service, nothing else: the galaxy's save is kept. Then it fetches the page, the
-module (it must be served as `application/wasm`) and `/project-mmo/ws` back.
+module (it must be served as `application/wasm`) and `/project-mmo/ws` back (a plain request
+there gets 502 from Apache: only a WebSocket upgrade is carried; it answers 101).
 
-`--skip-build` uploads what was built last time; `--build-only` builds and packs without uploading.
+`--skip-build` uploads what was built last time; `--build-only` builds and packs without uploading;
+`--setup` runs `setup.sh` on the machine first.
 
 ## The network
 
 The server speaks WebSocket only (one JSON message per text frame), to the browser and the native
 game alike. Deployed, it listens on the loopback, and Apache carries
-`wss://goya.support/project-mmo/ws` to it. A page finds its server beside itself
+`wss://primo-ideas.xyz/project-mmo/ws` to it. A page finds its server beside itself
 (`wss://<host>/<its directory>/ws`); served from `localhost` it uses `ws://127.0.0.1:7777/ws`, and
 `?server=` in its address overrides both. The native game speaks plain `ws://` only for now, so it
 plays on a local server.
