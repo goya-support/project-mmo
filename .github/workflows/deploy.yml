@@ -79,6 +79,21 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -T 15 "${DEPLOY_SERVER##*@}" >> ~/.ssh/known_hosts
+          # The key's fingerprint is public: compare it with `ssh-keygen -lf /root/.ssh/authorized_keys`
+          # on the machine. A key pasted on one line, or truncated, fails here.
+          ssh-keygen -l -f ~/.ssh/id_ed25519 || {
+            echo "::error::DEPLOY_SSH_KEY is not a readable private key: paste it whole, BEGIN and END lines included, line breaks kept."
+            exit 1
+          }
+
+      - name: Check the SSH connection
+        run: |
+          if ! ssh -o BatchMode=yes -o ConnectTimeout=20 "$DEPLOY_SERVER" true; then
+            ssh -v -o BatchMode=yes -o ConnectTimeout=20 "$DEPLOY_SERVER" true 2>&1 \
+              | grep -iE "Offering|Authentications that can continue|Server accepts|denied|Connection|identity file" || true
+            echo "::error::$DEPLOY_SERVER refused the key of DEPLOY_SSH_KEY: its public half must be in /root/.ssh/authorized_keys there (fingerprint above)."
+            exit 1
+          fi
 
       - name: Upload, set up, install, check
         run: ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
