@@ -13,7 +13,8 @@
 #
 # The virtual host is backed up beside itself first, Apache's configuration is tested before it is
 # reloaded, and put back as it was if the test fails: a broken configuration there would take
-# down every site on the machine. It never touches TLS, never installs or upgrades anything.
+# down every site on the machine. It never touches TLS, never installs or upgrades anything; it
+# enables Apache's proxy modules when they are off (a2enmod), as the WebSocket needs them.
 set -eu
 
 NAME=project-mmo
@@ -104,6 +105,17 @@ if [ ! -f "$CONF" ] || [ "$(cat "$CONF")" != "$(printf '%s' "$conf_text")" ]; th
     if $DRY; then echo "    would write the Apache configuration"; else printf '%s' "$conf_text" > "$CONF"; fi
 fi
 
+# The WebSocket is carried by mod_proxy and mod_proxy_http (upgrade=websocket): a site serving
+# only files may have them off, and then Apache refuses `ProxyPass` (primo-ideas.xyz, 2026-12-02).
+modules_added=false
+for module in proxy proxy_http; do
+    if [ ! -e "/etc/apache2/mods-enabled/$module.load" ]; then
+        say "enabling Apache's $module module"
+        run a2enmod -q "$module"
+        modules_added=true
+    fi
+done
+
 include="Include $CONF"
 if ! grep -qF "$include" "$VHOST"; then
     say "adding the Include to $VHOST"
@@ -124,15 +136,20 @@ if ! grep -qF "$include" "$VHOST"; then
         else
             sed -i "\|$anchor|i $include" "$VHOST"
         fi
-        if apache2ctl configtest >/dev/null 2>&1; then
+        if test_output=$(apache2ctl configtest 2>&1); then
             systemctl reload apache2
+            modules_added=false
             say "Apache reloaded (the virtual host before is kept as $backup)"
         else
             cp -p "$backup" "$VHOST"
-            apache2ctl configtest || true
+            echo "$test_output" >&2
             echo "error: Apache refused the configuration; the virtual host is back as it was" >&2
             exit 1
         fi
     fi
+fi
+# Modules enabled on a machine whose Include was already there: a reload loads them.
+if $modules_added && ! $DRY; then
+    if apache2ctl configtest >/dev/null 2>&1; then systemctl reload apache2; say "Apache reloaded"; fi
 fi
 say "set up"
