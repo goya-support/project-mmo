@@ -17,6 +17,7 @@ use mmo_protocol::{ClientMessage, Place};
 use crate::net::Connection;
 use crate::sky::MainCamera;
 use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Station};
+use crate::touch::TouchControls;
 use crate::{InGame, Screen, Session};
 
 const MODEL: &str = "embedded://man.glb";
@@ -53,6 +54,7 @@ impl Plugin for PlayerPlugin {
             Update,
             (grab_cursor, look, walk, animate, attach_animations, report)
                 .chain()
+                .after(crate::touch::TouchInput)
                 .run_if(in_state(Screen::Playing)),
         )
         .add_systems(
@@ -235,12 +237,14 @@ fn keys_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
 
 /// Walking, running and jumping on the deck, held to it by the station's gravity, stopped by its
 /// walls.
+#[allow(clippy::too_many_arguments)]
 fn walk(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     rig: Res<CameraRig>,
     deck: Res<Deck>,
     autopilot: Res<Autopilot>,
+    touch: Res<TouchControls>,
     mut players: Query<(&mut Player, &mut Transform)>,
     mut models: Query<&mut Transform, (With<Model>, Without<Player>)>,
 ) {
@@ -261,10 +265,16 @@ fn walk(
             )
         }
         None => {
-            let d = keys_direction(&keys);
+            // The keys, or else the stick of a finger (crate::touch), which can walk slowly.
+            let keys_d = keys_direction(&keys);
+            let d = if keys_d == Vec2::ZERO {
+                touch.walk
+            } else {
+                keys_d
+            };
             (
                 forward * d.y + right * d.x,
-                keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+                keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || touch.running,
             )
         }
     };
@@ -277,7 +287,7 @@ fn walk(
     player.velocity.x = horizontal.x;
     player.velocity.z = horizontal.z;
 
-    if player.grounded && keys.just_pressed(KeyCode::Space) {
+    if player.grounded && (keys.just_pressed(KeyCode::Space) || touch.jump) {
         player.velocity.y = JUMP;
         player.grounded = false;
     }

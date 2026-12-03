@@ -80,6 +80,9 @@ gallery, a 132 m spaceport with four ships, lofted hulls, and the giant station 
 rings, lit spires, solar arrays); glitches fixed (walls flickering at their foot, holes over
 doorways, the Sun lighting the deck from beneath, the camera going through ceilings, the marker
 over the HUD and the arrival message). Then the web: the server and the game speak WebSocket,
-the client builds for wasm (WebGL2), and the game is online at https://goya.support/project-mmo/.
+the client builds for wasm (WebGL2), and the game is online at https://primo-ideas.xyz/project-mmo/,
+deployed by GitHub Actions on every push to `main`. Then playable on a phone: touch controls (a
+stick under the left thumb, the right thumb turning the view, a jump button), the menu and the
+HUD fitted to narrow screens, the page kept from zooming and scrolling.
 
 Next: the ship's control (the user's next step); the project's name (probably "Big Rip").

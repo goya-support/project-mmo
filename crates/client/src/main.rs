@@ -14,6 +14,7 @@ mod space;
 mod station;
 mod system;
 mod terrain;
+mod touch;
 
 use bevy::prelude::*;
 use mmo_protocol::Welcome;
@@ -156,6 +157,7 @@ fn main() {
             space::SpacePlugin,
             terrain::TerrainPlugin,
             atmosphere::AtmospherePlugin,
+            touch::TouchPlugin,
         ))
         .add_systems(OnExit(Screen::Playing), end_session)
         .run();
