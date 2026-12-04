@@ -67,17 +67,8 @@ struct DoneMessage;
 struct Waypoint;
 #[derive(Component)]
 struct WaypointLabel;
-/// The line that says how to play, at the bottom left: the keys, or the fingers once the screen
-/// has been touched (crate::touch).
-#[derive(Component)]
-pub struct ControlsHint;
-/// The journal button's text, without its key once the screen has been touched.
-#[derive(Component)]
-pub struct JournalLabel;
 
 const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   J journal";
-pub const TOUCH_HINT: &str =
-    "Glissez à gauche pour marcher, plus loin pour courir   ·   à droite pour tourner la vue";
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
@@ -179,7 +170,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
                 },
                 BorderColor::all(ACCENT.with_alpha(0.5)),
                 BackgroundColor(Color::srgba(0.02, 0.05, 0.1, 0.75)),
-                children![(JournalLabel, text("Journal  [J]", 14.0, TEXT))],
+                children![text("Journal  [J]", 14.0, TEXT)],
             ),
         ],
     ));
@@ -223,7 +214,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             max_width: Val::Percent(62.0),
             ..default()
         },
-        children![(ControlsHint, text(KEYS_HINT, 12.0, FAINT))],
+        children![text(KEYS_HINT, 12.0, FAINT)],
     ));
 
     // The quest's marker, placed on screen each frame.
