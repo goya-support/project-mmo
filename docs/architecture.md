@@ -118,9 +118,6 @@ See [roadmap.md](roadmap.md) for why. In short:
   ramp and told to the server.
 - `hud.rs`: the fade from black, who and where, the objective's message, the journal (button,
   notice, panel), the quest's marker on screen with its distance, the controls.
-- `touch.rs`: playing on a phone: a stick under the left thumb (walk, run past its ring), the
-  right thumb turning the view, a jump button; the buttons of the interface keep their taps. It
-  reads the fingers before `player.rs` walks and looks.
 - `capture.rs`: `--capture` and its scenarios.
 
 Assets (`crates/client/assets/`, embedded in the binary): the sky's map, the character, the font;

@@ -45,7 +45,8 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-03: Online at https://primo-ideas.xyz/project-mmo/ (the browser build, its server on the
   same machine behind Apache), deployed by GitHub Actions on every push to `main`: the user has
   only a phone, no other machine (docs/deploy.md). The goya.support plan of 2026-12-02 was dropped.
-- 2026-12-03: The game must be playable on a phone, in the browser: touch controls.
+- 2026-12-04: The game is not offered on phones and tablets: the page says so and loads nothing
+  more. (Touch controls were tried on 2026-12-03 and taken out; see git history.)
 - The user writes in French; the game's texts are in French.
 
 ## Status
@@ -81,8 +82,7 @@ rings, lit spires, solar arrays); glitches fixed (walls flickering at their foot
 doorways, the Sun lighting the deck from beneath, the camera going through ceilings, the marker
 over the HUD and the arrival message). Then the web: the server and the game speak WebSocket,
 the client builds for wasm (WebGL2), and the game is online at https://primo-ideas.xyz/project-mmo/,
-deployed by GitHub Actions on every push to `main`. Then playable on a phone: touch controls (a
-stick under the left thumb, the right thumb turning the view, a jump button), the menu and the
-HUD fitted to narrow screens, the page kept from zooming and scrolling.
+deployed by GitHub Actions on every push to `main`. The menu and the HUD fit narrow windows; on a
+phone or a tablet the page says the game is played on a computer.
 
 Next: the ship's control (the user's next step); the project's name (probably "Big Rip").
