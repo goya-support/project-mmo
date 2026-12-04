@@ -71,14 +71,14 @@ struct JumpButton;
 
 /// A phone or a tablet: the page's main pointer is a finger.
 #[cfg(target_arch = "wasm32")]
-fn touch_first() -> bool {
+pub fn touch_first() -> bool {
     web_sys::window()
         .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
         .is_some_and(|query| query.matches())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn touch_first() -> bool {
+pub fn touch_first() -> bool {
     false
 }
 

@@ -102,7 +102,9 @@ pub fn spawn_system(
             illuminance: 9_000.0,
             // The station's hull stands between the Sun and its deck: without shadows the Sun
             // would light everything aboard from beneath.
-            shadow_maps_enabled: true,
+            // `?shadows=0` in the page's address turns them off, to try on a device whose screen
+            // flickers.
+            shadow_maps_enabled: crate::page_flag("shadows").unwrap_or(true),
             ..default()
         },
         bevy::light::CascadeShadowConfigBuilder {

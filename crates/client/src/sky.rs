@@ -48,14 +48,10 @@ pub struct MainCamera;
 struct Sky;
 
 fn spawn_camera(mut commands: Commands) {
-    commands.spawn((
+    let mut camera = commands.spawn((
         MainCamera,
         Camera3d::default(),
         Tonemapping::None,
-        Bloom {
-            intensity: 0.25,
-            ..Bloom::NATURAL
-        },
         Projection::Perspective(PerspectiveProjection {
             fov: 60f32.to_radians(),
             near: 0.1,
@@ -64,6 +60,16 @@ fn spawn_camera(mut commands: Commands) {
         }),
         Transform::from_xyz(0.0, 0.0, 0.0),
     ));
+    // The glow around the lights. Off on phones and tablets: on an Android phone in Chrome the
+    // lower two thirds of the screen flickered blue all the time (2026-12-04), where the bloom
+    // spreads the deck's glowing chevrons. `?bloom=1` or `?bloom=0` in the page's address forces
+    // it either way.
+    if crate::page_flag("bloom").unwrap_or(!crate::touch::touch_first()) {
+        camera.insert(Bloom {
+            intensity: 0.25,
+            ..Bloom::NATURAL
+        });
+    }
 }
 
 /// The sky's material: the map, and how bright it is drawn.

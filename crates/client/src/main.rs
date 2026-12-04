@@ -74,6 +74,22 @@ fn page_server() -> String {
     )
 }
 
+/// A switch in the page's address, `?<name>=1` or `?<name>=0`, to try a setting on a device
+/// (outside the browser, never set).
+#[cfg(target_arch = "wasm32")]
+pub fn page_flag(name: &str) -> Option<bool> {
+    let search = web_sys::window()?.location().search().ok()?;
+    let value = web_sys::UrlSearchParams::new_with_str(&search)
+        .ok()?
+        .get(name)?;
+    Some(!matches!(value.as_str(), "0" | "false" | "non" | "off"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn page_flag(_name: &str) -> Option<bool> {
+    None
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let mut server = DEFAULT_SERVER.to_string();
