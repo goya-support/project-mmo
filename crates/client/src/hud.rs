@@ -67,6 +67,17 @@ struct DoneMessage;
 struct Waypoint;
 #[derive(Component)]
 struct WaypointLabel;
+/// The line that says how to play, at the bottom left: the keys, or the fingers once the screen
+/// has been touched (crate::touch).
+#[derive(Component)]
+pub struct ControlsHint;
+/// The journal button's text, without its key once the screen has been touched.
+#[derive(Component)]
+pub struct JournalLabel;
+
+const KEYS_HINT: &str = "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   J journal";
+pub const TOUCH_HINT: &str =
+    "Glissez à gauche pour marcher, plus loin pour courir   ·   à droite pour tourner la vue";
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
@@ -118,9 +129,14 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             width: Val::Percent(100.0),
             top: Val::Percent(30.0),
             justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(Val::Px(16.0)),
             ..default()
         },
-        children![(Objective, text("", 30.0, TEXT.with_alpha(0.0)))],
+        children![(
+            Objective,
+            text("", 30.0, TEXT.with_alpha(0.0)),
+            TextLayout::justify(Justify::Center),
+        )],
     ));
     commands.spawn((
         InGame,
@@ -129,9 +145,14 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             width: Val::Percent(100.0),
             top: Val::Percent(38.0),
             justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(Val::Px(16.0)),
             ..default()
         },
-        children![(DoneMessage, text("", 24.0, DONE.with_alpha(0.0)))],
+        children![(
+            DoneMessage,
+            text("", 24.0, DONE.with_alpha(0.0)),
+            TextLayout::justify(Justify::Center),
+        )],
     ));
 
     // Bottom right: the journal's button, and its notice beside it.
@@ -158,7 +179,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
                 },
                 BorderColor::all(ACCENT.with_alpha(0.5)),
                 BackgroundColor(Color::srgba(0.02, 0.05, 0.1, 0.75)),
-                children![text("Journal  [J]", 14.0, TEXT)],
+                children![(JournalLabel, text("Journal  [J]", 14.0, TEXT))],
             ),
         ],
     ));
@@ -172,6 +193,8 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             right: Val::Px(16.0),
             bottom: Val::Px(56.0),
             width: Val::Px(380.0),
+            // A phone held upright is narrower than the panel.
+            max_width: Val::Vw(90.0),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(8.0),
             padding: UiRect::all(Val::Px(14.0)),
@@ -196,13 +219,11 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             position_type: PositionType::Absolute,
             left: Val::Px(18.0),
             bottom: Val::Px(14.0),
+            // On a narrow screen, short of the journal's button.
+            max_width: Val::Percent(62.0),
             ..default()
         },
-        children![text(
-            "ZQSD (WASD) se déplacer   ·   Maj courir   ·   Espace sauter   ·   clic : la souris tourne la vue, Échap la rend   ·   molette distance   ·   J journal",
-            12.0,
-            FAINT
-        )],
+        children![(ControlsHint, text(KEYS_HINT, 12.0, FAINT))],
     ));
 
     // The quest's marker, placed on screen each frame.
@@ -433,7 +454,7 @@ fn waypoint(
         at = Vec2::new(size.x - at.x, size.y);
     }
     // Kept inside the screen, clear of the lines along its top and bottom.
-    at = at.clamp(Vec2::new(60.0, 110.0), size - Vec2::new(60.0, 70.0));
+    at = at.clamp(Vec2::new(85.0, 110.0), size - Vec2::new(85.0, 70.0));
     node.left = Val::Px(at.x - 120.0);
     node.top = Val::Px(at.y - 14.0);
     node.width = Val::Px(240.0);

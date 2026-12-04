@@ -42,9 +42,10 @@ The project will be renamed (probably "Big Rip").
   to move from one server to another.
 - 2026-11-25: The game must be playable with `./scripts/run-release.ps1`, or
   `./scripts/run-release.sh` on Linux (it builds, starts a local server and opens the game).
-- 2026-12-02: Deployed on the model of ../star-racer: the browser build at
-  https://goya.support/project-mmo/, its server on the same machine behind Apache
-  (`deploy/deploy.sh --server root@goya.support`, docs/deploy.md).
+- 2026-12-03: Online at https://primo-ideas.xyz/project-mmo/ (the browser build, its server on the
+  same machine behind Apache), deployed by GitHub Actions on every push to `main`: the user has
+  only a phone, no other machine (docs/deploy.md). The goya.support plan of 2026-12-02 was dropped.
+- 2026-12-03: The game must be playable on a phone, in the browser: touch controls.
 - The user writes in French; the game's texts are in French.
 
 ## Status
@@ -79,6 +80,9 @@ gallery, a 132 m spaceport with four ships, lofted hulls, and the giant station 
 rings, lit spires, solar arrays); glitches fixed (walls flickering at their foot, holes over
 doorways, the Sun lighting the deck from beneath, the camera going through ceilings, the marker
 over the HUD and the arrival message). Then the web: the server and the game speak WebSocket,
-the client builds for wasm (WebGL2), and the game is online at https://goya.support/project-mmo/.
+the client builds for wasm (WebGL2), and the game is online at https://primo-ideas.xyz/project-mmo/,
+deployed by GitHub Actions on every push to `main`. Then playable on a phone: touch controls (a
+stick under the left thumb, the right thumb turning the view, a jump button), the menu and the
+HUD fitted to narrow screens, the page kept from zooming and scrolling.
 
 Next: the ship's control (the user's next step); the project's name (probably "Big Rip").

@@ -139,15 +139,23 @@ fn spawn_menu(
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 row_gap: Val::Px(14.0),
+                // A phone held upright: the lines wrap inside the screen.
+                padding: UiRect::horizontal(Val::Px(16.0)),
                 ..default()
             },
         ))
         .with_children(|root| {
-            root.spawn(label("PROJECT MMO", 54.0, TEXT));
-            root.spawn(label(
-                "2144. Éternelle Rencontre, point de Lagrange L2 Soleil–Terre.",
-                17.0,
-                FAINT,
+            root.spawn((
+                label("PROJECT MMO", 54.0, TEXT),
+                TextLayout::justify(Justify::Center),
+            ));
+            root.spawn((
+                label(
+                    "2144. Éternelle Rencontre, point de Lagrange L2 Soleil–Terre.",
+                    17.0,
+                    FAINT,
+                ),
+                TextLayout::justify(Justify::Center),
             ));
             root.spawn(Node {
                 height: Val::Px(30.0),
@@ -156,7 +164,10 @@ fn spawn_menu(
             root.spawn(label("NOM", 13.0, FAINT));
             root.spawn(Node {
                 column_gap: Val::Px(10.0),
+                row_gap: Val::Px(10.0),
                 align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                flex_wrap: FlexWrap::Wrap,
                 ..default()
             })
             .with_children(|row| {
@@ -174,6 +185,7 @@ fn spawn_menu(
                         TextColor(TEXT),
                         Node {
                             width: Val::Px(320.0),
+                            max_width: Val::Vw(86.0),
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.5)),
                             border_radius: BorderRadius::all(Val::Px(6.0)),
@@ -194,7 +206,10 @@ fn spawn_menu(
                     if status.error { ERROR } else { ACCENT },
                 ),
             ));
-            root.spawn(label(&format!("serveur : {}", server.0), 13.0, FAINT));
+            root.spawn((
+                label(&format!("serveur : {}", server.0), 13.0, FAINT),
+                TextLayout::justify(Justify::Center),
+            ));
         });
     focus.set(field, FocusCause::Navigated);
 }
@@ -247,12 +262,11 @@ fn buttons(
             return;
         };
         if dice {
-            *field = EditableText {
-                max_characters: Some(MAX_NAME_CHARS),
-                allow_newlines: false,
-                visible_lines: Some(1.0),
-                ..EditableText::new(random_name())
-            };
+            // Edited in place, as typing would: a new `EditableText` put over the old one showed
+            // empty, and `clear()` left the cursor where the old name ended, which panicked in the
+            // editor at the next touch.
+            field.queue_edit(bevy::text::TextEdit::SelectAll);
+            field.queue_edit(bevy::text::TextEdit::Insert(random_name().into()));
         } else if connect_button {
             let name = field.value().to_string();
             connect(&mut commands, &mut status, &server, &name);

@@ -28,7 +28,7 @@ from before v0.4.0 is set aside on its own (renamed `*.old-<time>.json`): the ga
 
 ## In the browser
 
-The game also runs in the browser (WebGL2): online at https://goya.support/project-mmo/, or
+The game also runs in the browser (WebGL2): online at https://primo-ideas.xyz/project-mmo/, or
 locally from the deployment's build (`./deploy/deploy.sh --build-only`, then serve
 `target/deploy/web` over HTTP with a server running on 7777; a page served from `localhost` plays
 on `ws://127.0.0.1:7777/ws`). See [deploy.md](deploy.md).
@@ -47,6 +47,19 @@ Aboard the station:
 | Right drag | turn the view without holding the cursor |
 | Wheel | camera distance |
 | J, or the Journal button | open or close the journal |
+
+On a phone or a tablet, in the browser (landscape is the more comfortable):
+
+| Touch | Action |
+|---|---|
+| A finger on the left half, slid | a stick where it lands: walk where it slides, run past its ring |
+| A finger on the right half, slid | turn the view |
+| The round Sauter button | jump |
+| The Journal button | open or close the journal |
+| Au hasard | another name (the name field cannot be typed into on a phone yet) |
+
+The touch controls show at the first touch, or from the start on a device whose main pointer is a
+finger (`pointer: coarse`). The page keeps the browser from zooming or scrolling under the fingers.
 
 ## Tests and checks
 
