@@ -9,6 +9,9 @@ The project will be renamed (probably "Big Rip").
 
 ## Standing decisions (from the user)
 
+- 2026-12-05: Work on `dev`, push it (CI runs), ask the user once CI is green, then deploy by
+  merging `dev` into `main` (the global `~/.claude/CLAUDE.md` cycle; docs/deploy.md#branches).
+
 - 2026-12-01: The pivot. A "small Star Citizen" or "small EVE Online", a big game designed by the
   user and built by Claude. The probe and all its lore are dropped completely; the player is a
   person (third-person view). The probe-era decisions (probe, payload, home systems, core mode,

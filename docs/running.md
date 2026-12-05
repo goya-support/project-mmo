@@ -59,7 +59,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The same three run in CI on every push to `main` (`.github/workflows/ci.yml`).
+The same three run in CI on every push to `dev` or `main` (`.github/workflows/ci.yml`).
 
 ## Testing without a keyboard
 

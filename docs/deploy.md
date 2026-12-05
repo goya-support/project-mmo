@@ -6,6 +6,11 @@ Apache). It is deployed by GitHub Actions on every push to `main`: the user has 
 than a phone (2026-12-03). The first plan, goya.support beside star-racer (2026-12-02), was never
 installed; the scripts still know its layout.
 
+## Branches
+
+Work goes on `dev`; every push to `dev` runs CI (`.github/workflows/ci.yml`) and deploys nothing.
+Once CI is green and the user approves, `dev` is merged into `main`, and that push deploys.
+
 ## From GitHub
 
 `.github/workflows/deploy.yml` builds on GitHub's runners and runs
